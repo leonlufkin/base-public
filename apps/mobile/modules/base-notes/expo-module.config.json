@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BaseNotesModule"],
+    "podspecPath": "BaseNotesNative.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.basenotes.BaseNotesModule"]
+  }
+}

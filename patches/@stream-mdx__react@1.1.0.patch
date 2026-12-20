@@ -1,0 +1,958 @@
+diff --git a/dist/components/index.cjs b/dist/components/index.cjs
+index 4170770006c19d053ff7a96376430771592bac27..2df861072c397e20ca2439d250e657ab006e87f3 100644
+--- a/dist/components/index.cjs
++++ b/dist/components/index.cjs
+@@ -2611,13 +2611,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return import_react11.default.createElement(import_react11.default.Fragment, null);
+     let listItems = items.map(
+       (item) => import_react11.default.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => import_react11.default.createElement(
+           import_react11.default.Fragment,
+           { key: index },
+@@ -2641,13 +2641,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => import_react11.default.createElement(import_react11.default.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return import_react11.default.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       import_react11.default.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3245,7 +3245,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3253,7 +3254,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -3399,8 +3401,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+diff --git a/dist/components/index.mjs b/dist/components/index.mjs
+index ec4c27b59c105fc5da65046e369f22fef2a0f80a..a7387fabca2c1474e4b1ea497d5e503704289e54 100644
+--- a/dist/components/index.mjs
++++ b/dist/components/index.mjs
+@@ -2558,13 +2558,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return React8.createElement(React8.Fragment, null);
+     let listItems = items.map(
+       (item) => React8.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => React8.createElement(
+           React8.Fragment,
+           { key: index },
+@@ -2588,13 +2588,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => React8.createElement(React8.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return React8.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       React8.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3192,7 +3192,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3200,7 +3201,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -3346,8 +3348,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+diff --git a/dist/index.cjs b/dist/index.cjs
+index d5ec329f692b899b1d73aa686add8f3ddee80566..633ebed200a0f06fe0c414025e7e3adc3dc0165c 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -3692,13 +3692,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return import_react13.default.createElement(import_react13.default.Fragment, null);
+     let listItems = items.map(
+       (item) => import_react13.default.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => import_react13.default.createElement(
+           import_react13.default.Fragment,
+           { key: index },
+@@ -3722,13 +3722,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => import_react13.default.createElement(import_react13.default.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return import_react13.default.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       import_react13.default.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -4326,7 +4326,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -4334,7 +4335,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -4480,8 +4482,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -11416,7 +11418,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -11432,7 +11434,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -11459,7 +11461,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -11474,7 +11476,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 43cc8edab299a298a4bafcc9143bb142b6dab2aa..ec16c8396489caf9361f8b8fb3eb451fdabdf1dd 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -3593,13 +3593,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return React10.createElement(React10.Fragment, null);
+     let listItems = items.map(
+       (item) => React10.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => React10.createElement(
+           React10.Fragment,
+           { key: index },
+@@ -3623,13 +3623,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => React10.createElement(React10.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return React10.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       React10.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -4227,7 +4227,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -4235,7 +4236,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -4381,8 +4383,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -11365,7 +11367,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ jsx13("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -11381,7 +11383,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -11408,7 +11410,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -11423,7 +11425,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/renderer.cjs b/dist/renderer.cjs
+index 14ea33e167697371dc91da5d25b81a68f58e3168..d02482b9e6072e80896a8e624e384c138141a6bf 100644
+--- a/dist/renderer.cjs
++++ b/dist/renderer.cjs
+@@ -2934,13 +2934,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return import_react12.default.createElement(import_react12.default.Fragment, null);
+     let listItems = items.map(
+       (item) => import_react12.default.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => import_react12.default.createElement(
+           import_react12.default.Fragment,
+           { key: index },
+@@ -2964,13 +2964,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => import_react12.default.createElement(import_react12.default.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return import_react12.default.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       import_react12.default.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3568,7 +3568,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3576,7 +3577,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -3722,8 +3724,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -10541,7 +10543,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -10557,7 +10559,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -10584,7 +10586,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -10599,7 +10601,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/renderer.mjs b/dist/renderer.mjs
+index 3bfbfa8b737575567e96c2b21a5df1c818b59407..962b56eecdab00132c13a2fb3c66bb77d7cfa555 100644
+--- a/dist/renderer.mjs
++++ b/dist/renderer.mjs
+@@ -2921,13 +2921,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return React10.createElement(React10.Fragment, null);
+     let listItems = items.map(
+       (item) => React10.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => React10.createElement(
+           React10.Fragment,
+           { key: index },
+@@ -2951,13 +2951,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => React10.createElement(React10.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return React10.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       React10.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3555,7 +3555,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3563,7 +3564,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -3709,8 +3711,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -10572,7 +10574,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ jsx10("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -10588,7 +10590,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -10615,7 +10617,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -10630,7 +10632,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/server.cjs b/dist/server.cjs
+index 75c0691cb96c5cf388531a69809efb6b0c985d05..538cf1cb8b5ddb71021ee1b521fef8ded3dca535 100644
+--- a/dist/server.cjs
++++ b/dist/server.cjs
+@@ -3038,13 +3038,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return import_react12.default.createElement(import_react12.default.Fragment, null);
+     let listItems = items.map(
+       (item) => import_react12.default.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => import_react12.default.createElement(
+           import_react12.default.Fragment,
+           { key: index },
+@@ -3068,13 +3068,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => import_react12.default.createElement(import_react12.default.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return import_react12.default.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       import_react12.default.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3672,7 +3672,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3680,7 +3681,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -3826,8 +3828,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -10250,7 +10252,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -10266,7 +10268,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -10293,7 +10295,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -10308,7 +10310,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/server.mjs b/dist/server.mjs
+index 7905c34e23cf9280a85cb5eb3f9bcb47c93e72ea..e5af8b5ef485905b9d6452c4f1cce637a9d687ea 100644
+--- a/dist/server.mjs
++++ b/dist/server.mjs
+@@ -3001,13 +3001,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return React10.createElement(React10.Fragment, null);
+     let listItems = items.map(
+       (item) => React10.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => React10.createElement(
+           React10.Fragment,
+           { key: index },
+@@ -3031,13 +3031,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => React10.createElement(React10.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return React10.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       React10.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3635,7 +3635,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3643,7 +3644,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -3789,8 +3791,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -10255,7 +10257,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ jsx10("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -10271,7 +10273,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -10298,7 +10300,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -10313,7 +10315,7 @@ var BlockNodeRenderer = ({ store, blockId, registry, nativeFlowChild = !1, paren
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/streaming-markdown.cjs b/dist/streaming-markdown.cjs
+index 6a606ddab35108df9ee8a97c42db954cd4116a80..7b3782ce2b899c8459969e9b40da7a87d8506a6a 100644
+--- a/dist/streaming-markdown.cjs
++++ b/dist/streaming-markdown.cjs
+@@ -3288,13 +3288,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return import_react12.default.createElement(import_react12.default.Fragment, null);
+     let listItems = items.map(
+       (item) => import_react12.default.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => import_react12.default.createElement(
+           import_react12.default.Fragment,
+           { key: index },
+@@ -3318,13 +3318,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => import_react12.default.createElement(import_react12.default.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return import_react12.default.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       import_react12.default.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3922,7 +3922,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3930,7 +3931,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -4076,8 +4078,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -10916,7 +10918,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -10932,7 +10934,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -10959,7 +10961,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -10974,7 +10976,7 @@ var ParagraphBlockView = import_react26.default.memo(({ store, blockId, registry
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+diff --git a/dist/streaming-markdown.mjs b/dist/streaming-markdown.mjs
+index 4e75f59912104b0bd52d482284f6bbb79717e082..8ad81c177bf2c428e54814c1676b535dfb11980d 100644
+--- a/dist/streaming-markdown.mjs
++++ b/dist/streaming-markdown.mjs
+@@ -3277,13 +3277,13 @@ var defaultBlockComponents = {
+     );
+   },
+   // Footnotes block rendered at page end
+-  footnotes: ({ items }) => {
++  footnotes: ({ items, renderInline }) => {
+     if (!items || items.length === 0) return React10.createElement(React10.Fragment, null);
+     let listItems = items.map(
+       (item) => React10.createElement(
+         "li",
+         { key: item.number, id: `fn:${item.number}` },
+-        renderInlineNodes(item.inlines, defaultInlineComponents),
++        renderInline ? renderInline(item.inlines, "li") : renderInlineNodes(item.inlines, defaultInlineComponents, void 0, void 0, "li"),
+         ...Array.from({ length: item.refCount ?? 1 }, (_, index) => React10.createElement(
+           React10.Fragment,
+           { key: index },
+@@ -3307,13 +3307,13 @@ var defaultBlockComponents = {
+   // Footnote definition placeholders (render nothing)
+   "footnote-def": () => React10.createElement(React10.Fragment, null),
+   // Callouts block
+-  callout: ({ kind, inlines = [] }) => {
++  callout: ({ kind, inlines = [], renderInline }) => {
+     let tone = (kind || "NOTE").toUpperCase(), title = tone.charAt(0) + tone.slice(1).toLowerCase();
+     return React10.createElement(
+       "div",
+       { className: `markdown-callout markdown-callout-${tone.toLowerCase()} border rounded p-3 my-3` },
+       React10.createElement("div", { className: "font-semibold mb-1" }, title),
+-      inlines.length > 0 ? renderInlineNodes(inlines, defaultInlineComponents) : null
++      inlines.length > 0 ? (renderInline ? renderInline(inlines, "div") : renderInlineNodes(inlines, defaultInlineComponents, void 0, void 0, "div")) : null
+     );
+   },
+   // Structured table block (GFM)
+@@ -3911,7 +3911,8 @@ var defaultBlockComponents = {
+       }
+       case "footnotes":
+         return {
+-          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : []
++          items: Array.isArray(block.payload.meta?.items) ? block.payload.meta?.items : [],
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       case "footnote-def":
+         return {};
+@@ -3919,7 +3920,8 @@ var defaultBlockComponents = {
+         let kind = typeof block.payload.meta?.kind == "string" ? String(block.payload.meta.kind) : void 0, inlineNodes = Array.isArray(block.payload.inline) ? block.payload.inline : [];
+         return {
+           kind,
+-          inlines: inlineNodes
++          inlines: inlineNodes,
++          renderInline: (nodes, parentTagName) => renderInlineNodes(nodes, this.inlineComponents, this.urlTransform, this, parentTagName, animCtx)
+         };
+       }
+       default:
+@@ -4065,8 +4067,8 @@ function parseStyleAttribute2(value) {
+   }
+   return style;
+ }
+-function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform) {
+-  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform);
++function renderParagraphMixedSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
++  return renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml);
+ }
+ function renderMixedParagraphSegments(segments, inlineComponents, inlineHtmlRenderers, htmlElements, literalTagContent, urlTransform, registry, animationContext, htmlTrees, renderOwnedHtml) {
+   let result = [], inlineBuffer = [], inlineGroupIndex = 0, pushRenderedNodes = (nodes, target, baseKey) => {
+@@ -10949,7 +10951,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+     if (segments2.length > 0 && !includesTrustedMdx) {
+       if (!!!meta2.allowMixedStreaming)
+         return renderFilteredParagraph(/* @__PURE__ */ jsx11("p", { className: "markdown-paragraph streaming-partial", children: raw }), () => raw, "markdown-paragraph streaming-partial");
+-      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++      let structured = renderParagraphMixedSegments(segments2, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), meta2.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+       if (structured.length === 1) {
+         let [single] = structured;
+         return renderPresentation(single);
+@@ -10965,7 +10967,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+             value: raw,
+             inline: inlineNodes2
+           }
+-        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++        ], inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+         if (structured.length === 1) {
+           let [single] = structured;
+           return renderPresentation(single);
+@@ -10992,7 +10994,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+   }
+   let segments = Array.isArray(block.payload.meta?.mixedSegments) ? block.payload.meta.mixedSegments : void 0;
+   if (segments && segments.length > 0 && !includesTrustedMdx) {
+-    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent);
++    let structured = renderParagraphMixedSegments(segments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)), block.payload.meta?.mixedHtmlTrees, (tree) => registry.renderHtmlTree(tree, void 0, block, "p", void 0, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);
+@@ -11007,7 +11009,7 @@ var ParagraphBlockView = React21.memo(({ store, blockId, registry, renderPresent
+         value: typeof block.payload.raw == "string" ? block.payload.raw : "",
+         inline: inlineNodes
+       }
+-    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform());
++    ], structured = renderParagraphMixedSegments(derivedSegments, inlineComponents, DEFAULT_INLINE_HTML_RENDERERS, htmlElements, literalTagContent, registry.getUrlTransform(), registry, registry.getRenderInlineContext(block.isFinalized, block.id, captureNodeSourceGuard(store, block.id)));
+     if (structured.length === 1) {
+       let [single] = structured;
+       return renderPresentation(single);

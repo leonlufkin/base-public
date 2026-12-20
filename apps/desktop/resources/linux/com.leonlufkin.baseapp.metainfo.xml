@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.leonlufkin.baseapp</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Base</name>
+  <summary>Handwritten notes, a Markdown vault and coding agents</summary>
+  <developer id="io.github.leonlufkin">
+    <name>Leon Lufkin</name>
+  </developer>
+  <description>
+    <p>
+      Base puts handwritten notes, a Markdown vault and coding agents side by
+      side. Hand a note or a vault page to an agent, and keep working with
+      your existing agent subscriptions.
+    </p>
+    <p>
+      Connect from desktop, web, or mobile to continue working remotely.
+    </p>
+  </description>
+  <launchable type="desktop-id">t3-base.desktop</launchable>
+  <icon type="stock">t3-base</icon>
+  <provides>
+    <binary>t3-base</binary>
+  </provides>
+  <categories>
+    <category>Office</category>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://github.com/leonlufkin/base-public</url>
+  <url type="bugtracker">https://github.com/leonlufkin/base-public/issues</url>
+  <url type="vcs-browser">https://github.com/leonlufkin/base-public</url>
+</component>

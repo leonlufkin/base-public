@@ -1,0 +1,25 @@
+{
+  "name": "@t3tools/mobile-base-notes",
+  "version": "0.0.0",
+  "private": true,
+  "source": "./src/index.ts",
+  "files": [
+    "android",
+    "expo-module.config.json",
+    "ios",
+    "src",
+    "BaseNotesNative.podspec",
+    "UPSTREAM.md"
+  ],
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "react-native": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

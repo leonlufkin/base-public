@@ -1,0 +1,1104 @@
+diff --git a/dist/direct.cjs b/dist/direct.cjs
+index 533455d4b4f37adfdc3a82072e519fcefa11a5df..2dc3dd6be25d638b0f2af5a801455f3b97d979d7 100644
+--- a/dist/direct.cjs
++++ b/dist/direct.cjs
+@@ -5013,6 +5013,17 @@ function mapLezerNodeToBlockType(nodeType) {
+ var lineDepth = (line) => {
+   let depth = line.depth;
+   return typeof depth == "number" ? depth : void 0;
++}, DISPLAY_MATH_BLOCK_OPEN = /^(?:\\\[|\$\$)(?:$|\s|\\)/u, DISPLAY_MATH_BLOCK_INTERRUPT = /^(?:\\\[|\$\$)\s*$/u, lineClosesDisplayMath = (lineText, isBracket, startIndex = 0) => {
++  for (let index = startIndex; index < lineText.length; index += 1) {
++    let character = lineText[index];
++    if (character === "\\") {
++      if (isBracket && lineText[index + 1] === "]") return !0;
++      index += 1;
++      continue;
++    }
++    if (!isBracket && character === "$" && lineText[index + 1] === "$") return !0;
++  }
++  return !1;
+ }, HtmlContinuationExtension = {
+   parseBlock: [{
+     name: "TextareaBlock",
+@@ -5028,6 +5039,29 @@ var lineDepth = (line) => {
+       }
+       return closed && context.nextLine(), context.addElement(context.elt("HTMLBlock", from, context.prevLineEnd())), !0;
+     }
++  }, {
++    name: "DisplayMathBlock",
++    before: "HTMLBlock",
++    endLeaf: (_context, line) => line.indent - line.baseIndent < 4 && DISPLAY_MATH_BLOCK_INTERRUPT.test(line.text.slice(line.pos)),
++    parse(context, line) {
++      if (line.indent - line.baseIndent >= 4) return !1;
++      let opening = line.text.slice(line.pos);
++      if (!DISPLAY_MATH_BLOCK_OPEN.test(opening)) return !1;
++      let isBracket = opening.startsWith("\\[");
++      if (lineClosesDisplayMath(opening, isBracket, 2)) return !1;
++      let from = context.lineStart + line.pos, closed = !1;
++      for (; context.nextLine(); ) {
++        let depth = lineDepth(line);
++        if (depth !== void 0 && depth < context.depth) break;
++        let current = line.text.slice(line.pos);
++        if (current.trim().length === 0) break;
++        if (lineClosesDisplayMath(current, isBracket)) {
++          closed = !0;
++          break;
++        }
++      }
++      return closed && context.nextLine(), context.addElement(context.elt("Paragraph", from, context.prevLineEnd())), !0;
++    }
+   }]
+ };
+ 
+@@ -5707,18 +5741,52 @@ function collectCodeProtectedRanges(content3) {
+ }
+ function collectMathProtectedRanges(content3, codeRanges) {
+   if (!content3) return [];
+-  let ranges = [], inlineStack = [], displayStack = [], length = content3.length;
+-  codeRanges ?? (codeRanges = content3.includes("$") ? collectCodeProtectedRanges(content3) : []);
++  let ranges = [], inlineStack = [], displayStack = [], parenStart = -1, bracketStart = -1, length = content3.length;
++  codeRanges ?? (codeRanges = content3.includes("$") || content3.includes("\\(") || content3.includes("\\[") ? collectCodeProtectedRanges(content3) : []);
+   let codeIndex = 0, i = 0;
+   for (; i < length; ) {
+     let char = content3[i];
+     for (; codeIndex < codeRanges.length && codeRanges[codeIndex].to <= i; ) codeIndex++;
+     let codeRange = codeRanges[codeIndex];
+-    if (inlineStack.length === 0 && displayStack.length === 0 && codeRange && codeRange.from <= i) {
++    if (inlineStack.length === 0 && displayStack.length === 0 && parenStart === -1 && bracketStart === -1 && codeRange && codeRange.from <= i) {
+       i = codeRange.to;
+       continue;
+     }
+     if (char === "\\") {
++      let next = content3[i + 1];
++      if (parenStart !== -1) {
++        if (next === ")") {
++          if (/\S/.test(content3.slice(parenStart + 2, i))) {
++            ranges.push({ from: parenStart, to: i + 2, kind: "math-inline" });
++          }
++          parenStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (bracketStart !== -1) {
++        if (next === "]") {
++          let body = content3.slice(bracketStart + 2, i);
++          if (/\S/.test(body) && (/[\r\n]/.test(body) || content3[i + 2] !== "(")) {
++            ranges.push({ from: bracketStart, to: i + 2, kind: "math-display" });
++          }
++          bracketStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (inlineStack.length === 0 && displayStack.length === 0) {
++        if (next === "(") {
++          parenStart = i;
++          i += 2;
++          continue;
++        }
++        if (next === "[") {
++          bracketStart = i;
++          i += 2;
++          continue;
++        }
++      }
+       i += 2;
+       continue;
+     }
+@@ -5727,7 +5795,7 @@ function collectMathProtectedRanges(content3, codeRanges) {
+       inlineStack.length = 0, i += 1;
+       continue;
+     }
+-    if (char !== "$") {
++    if (parenStart !== -1 || bracketStart !== -1 || char !== "$") {
+       i++;
+       continue;
+     }
+@@ -5749,6 +5817,8 @@ function collectMathProtectedRanges(content3, codeRanges) {
+   }
+   for (let start2 of displayStack)
+     ranges.push({ from: start2, to: length, kind: "math-display" });
++  if (bracketStart !== -1)
++    ranges.push({ from: bracketStart, to: length, kind: "math-display" });
+   return ranges;
+ }
+ function collectAutolinkProtectedRanges(content3) {
+@@ -26059,6 +26129,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = (0, import_core17.prepareInlineStreamingLookahead)(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26075,7 +26146,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+@@ -26533,16 +26604,18 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+           record[key] === void 0 ? delete record[key] : this.canonicalizePreparedSnapshot(record[key]);
+       }
+   }
+-  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom) {
++  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom, activeInlineFrom) {
+     for (let snapshot of children) {
+       if (snapshot.range && snapshot.range.to <= changedFrom) continue;
+       let nested = snapshot.props?.block, childAncestors = [...ancestorTypes, snapshot.type];
+-      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom), !nested) continue;
++      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom, activeInlineFrom), !nested) continue;
+       if (nested.type === "list" || nested.type === "blockquote" || nested.type === "list-item") {
+         nested.type !== "list-item" && this.updateContainerLookaheadMeta(nested, snapshot.children ?? [], childAncestors);
+         continue;
+       }
+-      await this.enrichBlockContent(nested, options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
++      let closedNested = (nested.type === "paragraph" || nested.type === "heading") && snapshot.range !== void 0 && (activeInlineFrom === void 0 || snapshot.range.to < activeInlineFrom);
++      closedNested && (nested.isFinalized = !0);
++      await this.enrichBlockContent(nested, closedNested ? { ...options, forceFinalize: !0 } : options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
+       let updated = (0, import_core17.createBlockSnapshot)(nested), { block: _block, ...props } = updated.props ?? {};
+       snapshot.type = updated.type, snapshot.props = { ...snapshot.props ?? {}, ...props, inline: nested.payload.inline, block: nested }, snapshot.range = updated.range ?? snapshot.range, snapshot.meta = updated.meta, snapshot.children = updated.children ?? [];
+     }
+@@ -26912,7 +26985,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+         sourceMapping,
+         this.inlineParser,
+         this.mdParser,
+-        (text5) => this.parseInlineStreaming(text5, activeInlineContext).inline,
++        (text5, range2) => closure === "open" && !options?.forceFinalize && (range2 === void 0 || range2.to >= activeInlineRange.from) ? this.parseInlineStreaming(text5, activeInlineContext).inline : this.inlineParser.parse(text5),
+         leafFactory,
+         childIdFactory
+       );
+@@ -26996,7 +27069,8 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+       rawPrepared.children,
+       options,
+       [...ancestorTypes, block.type],
+-      changedFrom
++      changedFrom,
++      closure === "open" && !options?.forceFinalize ? activeInlineRange.from : void 0
+     ), previousPath.length || this.updateContainerLookaheadMeta(block, rawPrepared.children, ancestorTypes);
+     let prepared = previousPrepared ?? {
+       props: rawPrepared.props,
+diff --git a/dist/direct.mjs b/dist/direct.mjs
+index e6cfa295f8684d9c90c05f73143cad4f01327b3a..85671d0e745132c653bd4ec86a512322238a9182 100644
+--- a/dist/direct.mjs
++++ b/dist/direct.mjs
+@@ -5059,6 +5059,17 @@ function mapLezerNodeToBlockType(nodeType) {
+ var lineDepth = (line) => {
+   let depth = line.depth;
+   return typeof depth == "number" ? depth : void 0;
++}, DISPLAY_MATH_BLOCK_OPEN = /^(?:\\\[|\$\$)(?:$|\s|\\)/u, DISPLAY_MATH_BLOCK_INTERRUPT = /^(?:\\\[|\$\$)\s*$/u, lineClosesDisplayMath = (lineText, isBracket, startIndex = 0) => {
++  for (let index = startIndex; index < lineText.length; index += 1) {
++    let character = lineText[index];
++    if (character === "\\") {
++      if (isBracket && lineText[index + 1] === "]") return !0;
++      index += 1;
++      continue;
++    }
++    if (!isBracket && character === "$" && lineText[index + 1] === "$") return !0;
++  }
++  return !1;
+ }, HtmlContinuationExtension = {
+   parseBlock: [{
+     name: "TextareaBlock",
+@@ -5074,6 +5085,29 @@ var lineDepth = (line) => {
+       }
+       return closed && context.nextLine(), context.addElement(context.elt("HTMLBlock", from, context.prevLineEnd())), !0;
+     }
++  }, {
++    name: "DisplayMathBlock",
++    before: "HTMLBlock",
++    endLeaf: (_context, line) => line.indent - line.baseIndent < 4 && DISPLAY_MATH_BLOCK_INTERRUPT.test(line.text.slice(line.pos)),
++    parse(context, line) {
++      if (line.indent - line.baseIndent >= 4) return !1;
++      let opening = line.text.slice(line.pos);
++      if (!DISPLAY_MATH_BLOCK_OPEN.test(opening)) return !1;
++      let isBracket = opening.startsWith("\\[");
++      if (lineClosesDisplayMath(opening, isBracket, 2)) return !1;
++      let from = context.lineStart + line.pos, closed = !1;
++      for (; context.nextLine(); ) {
++        let depth = lineDepth(line);
++        if (depth !== void 0 && depth < context.depth) break;
++        let current = line.text.slice(line.pos);
++        if (current.trim().length === 0) break;
++        if (lineClosesDisplayMath(current, isBracket)) {
++          closed = !0;
++          break;
++        }
++      }
++      return closed && context.nextLine(), context.addElement(context.elt("Paragraph", from, context.prevLineEnd())), !0;
++    }
+   }]
+ };
+ 
+@@ -5761,18 +5795,52 @@ function collectCodeProtectedRanges(content3) {
+ }
+ function collectMathProtectedRanges(content3, codeRanges) {
+   if (!content3) return [];
+-  let ranges = [], inlineStack = [], displayStack = [], length = content3.length;
+-  codeRanges ?? (codeRanges = content3.includes("$") ? collectCodeProtectedRanges(content3) : []);
++  let ranges = [], inlineStack = [], displayStack = [], parenStart = -1, bracketStart = -1, length = content3.length;
++  codeRanges ?? (codeRanges = content3.includes("$") || content3.includes("\\(") || content3.includes("\\[") ? collectCodeProtectedRanges(content3) : []);
+   let codeIndex = 0, i = 0;
+   for (; i < length; ) {
+     let char = content3[i];
+     for (; codeIndex < codeRanges.length && codeRanges[codeIndex].to <= i; ) codeIndex++;
+     let codeRange = codeRanges[codeIndex];
+-    if (inlineStack.length === 0 && displayStack.length === 0 && codeRange && codeRange.from <= i) {
++    if (inlineStack.length === 0 && displayStack.length === 0 && parenStart === -1 && bracketStart === -1 && codeRange && codeRange.from <= i) {
+       i = codeRange.to;
+       continue;
+     }
+     if (char === "\\") {
++      let next = content3[i + 1];
++      if (parenStart !== -1) {
++        if (next === ")") {
++          if (/\S/.test(content3.slice(parenStart + 2, i))) {
++            ranges.push({ from: parenStart, to: i + 2, kind: "math-inline" });
++          }
++          parenStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (bracketStart !== -1) {
++        if (next === "]") {
++          let body = content3.slice(bracketStart + 2, i);
++          if (/\S/.test(body) && (/[\r\n]/.test(body) || content3[i + 2] !== "(")) {
++            ranges.push({ from: bracketStart, to: i + 2, kind: "math-display" });
++          }
++          bracketStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (inlineStack.length === 0 && displayStack.length === 0) {
++        if (next === "(") {
++          parenStart = i;
++          i += 2;
++          continue;
++        }
++        if (next === "[") {
++          bracketStart = i;
++          i += 2;
++          continue;
++        }
++      }
+       i += 2;
+       continue;
+     }
+@@ -5781,7 +5849,7 @@ function collectMathProtectedRanges(content3, codeRanges) {
+       inlineStack.length = 0, i += 1;
+       continue;
+     }
+-    if (char !== "$") {
++    if (parenStart !== -1 || bracketStart !== -1 || char !== "$") {
+       i++;
+       continue;
+     }
+@@ -5803,6 +5871,8 @@ function collectMathProtectedRanges(content3, codeRanges) {
+   }
+   for (let start2 of displayStack)
+     ranges.push({ from: start2, to: length, kind: "math-display" });
++  if (bracketStart !== -1)
++    ranges.push({ from: bracketStart, to: length, kind: "math-display" });
+   return ranges;
+ }
+ function collectAutolinkProtectedRanges(content3) {
+@@ -26149,6 +26219,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = prepareInlineStreamingLookahead(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26165,7 +26236,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+@@ -26623,16 +26694,18 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+           record[key] === void 0 ? delete record[key] : this.canonicalizePreparedSnapshot(record[key]);
+       }
+   }
+-  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom) {
++  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom, activeInlineFrom) {
+     for (let snapshot of children) {
+       if (snapshot.range && snapshot.range.to <= changedFrom) continue;
+       let nested = snapshot.props?.block, childAncestors = [...ancestorTypes, snapshot.type];
+-      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom), !nested) continue;
++      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom, activeInlineFrom), !nested) continue;
+       if (nested.type === "list" || nested.type === "blockquote" || nested.type === "list-item") {
+         nested.type !== "list-item" && this.updateContainerLookaheadMeta(nested, snapshot.children ?? [], childAncestors);
+         continue;
+       }
+-      await this.enrichBlockContent(nested, options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
++      let closedNested = (nested.type === "paragraph" || nested.type === "heading") && snapshot.range !== void 0 && (activeInlineFrom === void 0 || snapshot.range.to < activeInlineFrom);
++      closedNested && (nested.isFinalized = !0);
++      await this.enrichBlockContent(nested, closedNested ? { ...options, forceFinalize: !0 } : options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
+       let updated = createBlockSnapshot2(nested), { block: _block, ...props } = updated.props ?? {};
+       snapshot.type = updated.type, snapshot.props = { ...snapshot.props ?? {}, ...props, inline: nested.payload.inline, block: nested }, snapshot.range = updated.range ?? snapshot.range, snapshot.meta = updated.meta, snapshot.children = updated.children ?? [];
+     }
+@@ -27002,7 +27075,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+         sourceMapping,
+         this.inlineParser,
+         this.mdParser,
+-        (text5) => this.parseInlineStreaming(text5, activeInlineContext).inline,
++        (text5, range2) => closure === "open" && !options?.forceFinalize && (range2 === void 0 || range2.to >= activeInlineRange.from) ? this.parseInlineStreaming(text5, activeInlineContext).inline : this.inlineParser.parse(text5),
+         leafFactory,
+         childIdFactory
+       );
+@@ -27086,7 +27159,8 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+       rawPrepared.children,
+       options,
+       [...ancestorTypes, block.type],
+-      changedFrom
++      changedFrom,
++      closure === "open" && !options?.forceFinalize ? activeInlineRange.from : void 0
+     ), previousPath.length || this.updateContainerLookaheadMeta(block, rawPrepared.children, ancestorTypes);
+     let prepared = previousPrepared ?? {
+       props: rawPrepared.props,
+diff --git a/dist/engine/index.cjs b/dist/engine/index.cjs
+index f0582977ebdc386e04ca57cb2f4d1bd8d463ed61..f225b99436326cdb859d4b04382af2b7e3b46afb 100644
+--- a/dist/engine/index.cjs
++++ b/dist/engine/index.cjs
+@@ -5363,6 +5363,17 @@ function mapLezerNodeToBlockType(nodeType) {
+ var lineDepth = (line) => {
+   let depth = line.depth;
+   return typeof depth == "number" ? depth : void 0;
++}, DISPLAY_MATH_BLOCK_OPEN = /^(?:\\\[|\$\$)(?:$|\s|\\)/u, DISPLAY_MATH_BLOCK_INTERRUPT = /^(?:\\\[|\$\$)\s*$/u, lineClosesDisplayMath = (lineText, isBracket, startIndex = 0) => {
++  for (let index = startIndex; index < lineText.length; index += 1) {
++    let character = lineText[index];
++    if (character === "\\") {
++      if (isBracket && lineText[index + 1] === "]") return !0;
++      index += 1;
++      continue;
++    }
++    if (!isBracket && character === "$" && lineText[index + 1] === "$") return !0;
++  }
++  return !1;
+ }, HtmlContinuationExtension = {
+   parseBlock: [{
+     name: "TextareaBlock",
+@@ -5378,6 +5389,29 @@ var lineDepth = (line) => {
+       }
+       return closed && context.nextLine(), context.addElement(context.elt("HTMLBlock", from, context.prevLineEnd())), !0;
+     }
++  }, {
++    name: "DisplayMathBlock",
++    before: "HTMLBlock",
++    endLeaf: (_context, line) => line.indent - line.baseIndent < 4 && DISPLAY_MATH_BLOCK_INTERRUPT.test(line.text.slice(line.pos)),
++    parse(context, line) {
++      if (line.indent - line.baseIndent >= 4) return !1;
++      let opening = line.text.slice(line.pos);
++      if (!DISPLAY_MATH_BLOCK_OPEN.test(opening)) return !1;
++      let isBracket = opening.startsWith("\\[");
++      if (lineClosesDisplayMath(opening, isBracket, 2)) return !1;
++      let from = context.lineStart + line.pos, closed = !1;
++      for (; context.nextLine(); ) {
++        let depth = lineDepth(line);
++        if (depth !== void 0 && depth < context.depth) break;
++        let current = line.text.slice(line.pos);
++        if (current.trim().length === 0) break;
++        if (lineClosesDisplayMath(current, isBracket)) {
++          closed = !0;
++          break;
++        }
++      }
++      return closed && context.nextLine(), context.addElement(context.elt("Paragraph", from, context.prevLineEnd())), !0;
++    }
+   }]
+ };
+ 
+@@ -6057,18 +6091,52 @@ function collectCodeProtectedRanges(content3) {
+ }
+ function collectMathProtectedRanges(content3, codeRanges) {
+   if (!content3) return [];
+-  let ranges = [], inlineStack = [], displayStack = [], length = content3.length;
+-  codeRanges ?? (codeRanges = content3.includes("$") ? collectCodeProtectedRanges(content3) : []);
++  let ranges = [], inlineStack = [], displayStack = [], parenStart = -1, bracketStart = -1, length = content3.length;
++  codeRanges ?? (codeRanges = content3.includes("$") || content3.includes("\\(") || content3.includes("\\[") ? collectCodeProtectedRanges(content3) : []);
+   let codeIndex = 0, i = 0;
+   for (; i < length; ) {
+     let char = content3[i];
+     for (; codeIndex < codeRanges.length && codeRanges[codeIndex].to <= i; ) codeIndex++;
+     let codeRange = codeRanges[codeIndex];
+-    if (inlineStack.length === 0 && displayStack.length === 0 && codeRange && codeRange.from <= i) {
++    if (inlineStack.length === 0 && displayStack.length === 0 && parenStart === -1 && bracketStart === -1 && codeRange && codeRange.from <= i) {
+       i = codeRange.to;
+       continue;
+     }
+     if (char === "\\") {
++      let next = content3[i + 1];
++      if (parenStart !== -1) {
++        if (next === ")") {
++          if (/\S/.test(content3.slice(parenStart + 2, i))) {
++            ranges.push({ from: parenStart, to: i + 2, kind: "math-inline" });
++          }
++          parenStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (bracketStart !== -1) {
++        if (next === "]") {
++          let body = content3.slice(bracketStart + 2, i);
++          if (/\S/.test(body) && (/[\r\n]/.test(body) || content3[i + 2] !== "(")) {
++            ranges.push({ from: bracketStart, to: i + 2, kind: "math-display" });
++          }
++          bracketStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (inlineStack.length === 0 && displayStack.length === 0) {
++        if (next === "(") {
++          parenStart = i;
++          i += 2;
++          continue;
++        }
++        if (next === "[") {
++          bracketStart = i;
++          i += 2;
++          continue;
++        }
++      }
+       i += 2;
+       continue;
+     }
+@@ -6077,7 +6145,7 @@ function collectMathProtectedRanges(content3, codeRanges) {
+       inlineStack.length = 0, i += 1;
+       continue;
+     }
+-    if (char !== "$") {
++    if (parenStart !== -1 || bracketStart !== -1 || char !== "$") {
+       i++;
+       continue;
+     }
+@@ -6099,6 +6167,8 @@ function collectMathProtectedRanges(content3, codeRanges) {
+   }
+   for (let start2 of displayStack)
+     ranges.push({ from: start2, to: length, kind: "math-display" });
++  if (bracketStart !== -1)
++    ranges.push({ from: bracketStart, to: length, kind: "math-display" });
+   return ranges;
+ }
+ function collectAutolinkProtectedRanges(content3) {
+@@ -26409,6 +26479,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = (0, import_core18.prepareInlineStreamingLookahead)(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26425,7 +26496,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+@@ -26883,16 +26954,18 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+           record[key] === void 0 ? delete record[key] : this.canonicalizePreparedSnapshot(record[key]);
+       }
+   }
+-  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom) {
++  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom, activeInlineFrom) {
+     for (let snapshot of children) {
+       if (snapshot.range && snapshot.range.to <= changedFrom) continue;
+       let nested = snapshot.props?.block, childAncestors = [...ancestorTypes, snapshot.type];
+-      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom), !nested) continue;
++      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom, activeInlineFrom), !nested) continue;
+       if (nested.type === "list" || nested.type === "blockquote" || nested.type === "list-item") {
+         nested.type !== "list-item" && this.updateContainerLookaheadMeta(nested, snapshot.children ?? [], childAncestors);
+         continue;
+       }
+-      await this.enrichBlockContent(nested, options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
++      let closedNested = (nested.type === "paragraph" || nested.type === "heading") && snapshot.range !== void 0 && (activeInlineFrom === void 0 || snapshot.range.to < activeInlineFrom);
++      closedNested && (nested.isFinalized = !0);
++      await this.enrichBlockContent(nested, closedNested ? { ...options, forceFinalize: !0 } : options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
+       let updated = (0, import_core18.createBlockSnapshot)(nested), { block: _block, ...props } = updated.props ?? {};
+       snapshot.type = updated.type, snapshot.props = { ...snapshot.props ?? {}, ...props, inline: nested.payload.inline, block: nested }, snapshot.range = updated.range ?? snapshot.range, snapshot.meta = updated.meta, snapshot.children = updated.children ?? [];
+     }
+@@ -27262,7 +27335,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+         sourceMapping,
+         this.inlineParser,
+         this.mdParser,
+-        (text5) => this.parseInlineStreaming(text5, activeInlineContext).inline,
++        (text5, range2) => closure === "open" && !options?.forceFinalize && (range2 === void 0 || range2.to >= activeInlineRange.from) ? this.parseInlineStreaming(text5, activeInlineContext).inline : this.inlineParser.parse(text5),
+         leafFactory,
+         childIdFactory
+       );
+@@ -27346,7 +27419,8 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+       rawPrepared.children,
+       options,
+       [...ancestorTypes, block.type],
+-      changedFrom
++      changedFrom,
++      closure === "open" && !options?.forceFinalize ? activeInlineRange.from : void 0
+     ), previousPath.length || this.updateContainerLookaheadMeta(block, rawPrepared.children, ancestorTypes);
+     let prepared = previousPrepared ?? {
+       props: rawPrepared.props,
+diff --git a/dist/engine/index.mjs b/dist/engine/index.mjs
+index 76c673433c0d34ab446be2c269a77ed5cd5ccbfd..1ed89e84c562cfb39888eda7f98363c72257e694 100644
+--- a/dist/engine/index.mjs
++++ b/dist/engine/index.mjs
+@@ -5409,6 +5409,17 @@ function mapLezerNodeToBlockType(nodeType) {
+ var lineDepth = (line) => {
+   let depth = line.depth;
+   return typeof depth == "number" ? depth : void 0;
++}, DISPLAY_MATH_BLOCK_OPEN = /^(?:\\\[|\$\$)(?:$|\s|\\)/u, DISPLAY_MATH_BLOCK_INTERRUPT = /^(?:\\\[|\$\$)\s*$/u, lineClosesDisplayMath = (lineText, isBracket, startIndex = 0) => {
++  for (let index = startIndex; index < lineText.length; index += 1) {
++    let character = lineText[index];
++    if (character === "\\") {
++      if (isBracket && lineText[index + 1] === "]") return !0;
++      index += 1;
++      continue;
++    }
++    if (!isBracket && character === "$" && lineText[index + 1] === "$") return !0;
++  }
++  return !1;
+ }, HtmlContinuationExtension = {
+   parseBlock: [{
+     name: "TextareaBlock",
+@@ -5424,6 +5435,29 @@ var lineDepth = (line) => {
+       }
+       return closed && context.nextLine(), context.addElement(context.elt("HTMLBlock", from, context.prevLineEnd())), !0;
+     }
++  }, {
++    name: "DisplayMathBlock",
++    before: "HTMLBlock",
++    endLeaf: (_context, line) => line.indent - line.baseIndent < 4 && DISPLAY_MATH_BLOCK_INTERRUPT.test(line.text.slice(line.pos)),
++    parse(context, line) {
++      if (line.indent - line.baseIndent >= 4) return !1;
++      let opening = line.text.slice(line.pos);
++      if (!DISPLAY_MATH_BLOCK_OPEN.test(opening)) return !1;
++      let isBracket = opening.startsWith("\\[");
++      if (lineClosesDisplayMath(opening, isBracket, 2)) return !1;
++      let from = context.lineStart + line.pos, closed = !1;
++      for (; context.nextLine(); ) {
++        let depth = lineDepth(line);
++        if (depth !== void 0 && depth < context.depth) break;
++        let current = line.text.slice(line.pos);
++        if (current.trim().length === 0) break;
++        if (lineClosesDisplayMath(current, isBracket)) {
++          closed = !0;
++          break;
++        }
++      }
++      return closed && context.nextLine(), context.addElement(context.elt("Paragraph", from, context.prevLineEnd())), !0;
++    }
+   }]
+ };
+ 
+@@ -6111,18 +6145,52 @@ function collectCodeProtectedRanges(content3) {
+ }
+ function collectMathProtectedRanges(content3, codeRanges) {
+   if (!content3) return [];
+-  let ranges = [], inlineStack = [], displayStack = [], length = content3.length;
+-  codeRanges ?? (codeRanges = content3.includes("$") ? collectCodeProtectedRanges(content3) : []);
++  let ranges = [], inlineStack = [], displayStack = [], parenStart = -1, bracketStart = -1, length = content3.length;
++  codeRanges ?? (codeRanges = content3.includes("$") || content3.includes("\\(") || content3.includes("\\[") ? collectCodeProtectedRanges(content3) : []);
+   let codeIndex = 0, i = 0;
+   for (; i < length; ) {
+     let char = content3[i];
+     for (; codeIndex < codeRanges.length && codeRanges[codeIndex].to <= i; ) codeIndex++;
+     let codeRange = codeRanges[codeIndex];
+-    if (inlineStack.length === 0 && displayStack.length === 0 && codeRange && codeRange.from <= i) {
++    if (inlineStack.length === 0 && displayStack.length === 0 && parenStart === -1 && bracketStart === -1 && codeRange && codeRange.from <= i) {
+       i = codeRange.to;
+       continue;
+     }
+     if (char === "\\") {
++      let next = content3[i + 1];
++      if (parenStart !== -1) {
++        if (next === ")") {
++          if (/\S/.test(content3.slice(parenStart + 2, i))) {
++            ranges.push({ from: parenStart, to: i + 2, kind: "math-inline" });
++          }
++          parenStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (bracketStart !== -1) {
++        if (next === "]") {
++          let body = content3.slice(bracketStart + 2, i);
++          if (/\S/.test(body) && (/[\r\n]/.test(body) || content3[i + 2] !== "(")) {
++            ranges.push({ from: bracketStart, to: i + 2, kind: "math-display" });
++          }
++          bracketStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (inlineStack.length === 0 && displayStack.length === 0) {
++        if (next === "(") {
++          parenStart = i;
++          i += 2;
++          continue;
++        }
++        if (next === "[") {
++          bracketStart = i;
++          i += 2;
++          continue;
++        }
++      }
+       i += 2;
+       continue;
+     }
+@@ -6131,7 +6199,7 @@ function collectMathProtectedRanges(content3, codeRanges) {
+       inlineStack.length = 0, i += 1;
+       continue;
+     }
+-    if (char !== "$") {
++    if (parenStart !== -1 || bracketStart !== -1 || char !== "$") {
+       i++;
+       continue;
+     }
+@@ -6153,6 +6221,8 @@ function collectMathProtectedRanges(content3, codeRanges) {
+   }
+   for (let start2 of displayStack)
+     ranges.push({ from: start2, to: length, kind: "math-display" });
++  if (bracketStart !== -1)
++    ranges.push({ from: bracketStart, to: length, kind: "math-display" });
+   return ranges;
+ }
+ function collectAutolinkProtectedRanges(content3) {
+@@ -26499,6 +26569,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = prepareInlineStreamingLookahead(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26515,7 +26586,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+@@ -26973,16 +27044,18 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+           record[key] === void 0 ? delete record[key] : this.canonicalizePreparedSnapshot(record[key]);
+       }
+   }
+-  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom) {
++  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom, activeInlineFrom) {
+     for (let snapshot of children) {
+       if (snapshot.range && snapshot.range.to <= changedFrom) continue;
+       let nested = snapshot.props?.block, childAncestors = [...ancestorTypes, snapshot.type];
+-      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom), !nested) continue;
++      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom, activeInlineFrom), !nested) continue;
+       if (nested.type === "list" || nested.type === "blockquote" || nested.type === "list-item") {
+         nested.type !== "list-item" && this.updateContainerLookaheadMeta(nested, snapshot.children ?? [], childAncestors);
+         continue;
+       }
+-      await this.enrichBlockContent(nested, options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
++      let closedNested = (nested.type === "paragraph" || nested.type === "heading") && snapshot.range !== void 0 && (activeInlineFrom === void 0 || snapshot.range.to < activeInlineFrom);
++      closedNested && (nested.isFinalized = !0);
++      await this.enrichBlockContent(nested, closedNested ? { ...options, forceFinalize: !0 } : options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
+       let updated = createBlockSnapshot2(nested), { block: _block, ...props } = updated.props ?? {};
+       snapshot.type = updated.type, snapshot.props = { ...snapshot.props ?? {}, ...props, inline: nested.payload.inline, block: nested }, snapshot.range = updated.range ?? snapshot.range, snapshot.meta = updated.meta, snapshot.children = updated.children ?? [];
+     }
+@@ -27352,7 +27425,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+         sourceMapping,
+         this.inlineParser,
+         this.mdParser,
+-        (text5) => this.parseInlineStreaming(text5, activeInlineContext).inline,
++        (text5, range2) => closure === "open" && !options?.forceFinalize && (range2 === void 0 || range2.to >= activeInlineRange.from) ? this.parseInlineStreaming(text5, activeInlineContext).inline : this.inlineParser.parse(text5),
+         leafFactory,
+         childIdFactory
+       );
+@@ -27436,7 +27509,8 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+       rawPrepared.children,
+       options,
+       [...ancestorTypes, block.type],
+-      changedFrom
++      changedFrom,
++      closure === "open" && !options?.forceFinalize ? activeInlineRange.from : void 0
+     ), previousPath.length || this.updateContainerLookaheadMeta(block, rawPrepared.children, ancestorTypes);
+     let prepared = previousPrepared ?? {
+       props: rawPrepared.props,
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 8a45231528b696a4b0f669a556422b611e583652..fad24fe71dcdd0453422fbf7103112ae495e40f7 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -5183,6 +5183,17 @@ function mapLezerNodeToBlockType(nodeType) {
+ var lineDepth = (line) => {
+   let depth = line.depth;
+   return typeof depth == "number" ? depth : void 0;
++}, DISPLAY_MATH_BLOCK_OPEN = /^(?:\\\[|\$\$)(?:$|\s|\\)/u, DISPLAY_MATH_BLOCK_INTERRUPT = /^(?:\\\[|\$\$)\s*$/u, lineClosesDisplayMath = (lineText, isBracket, startIndex = 0) => {
++  for (let index = startIndex; index < lineText.length; index += 1) {
++    let character = lineText[index];
++    if (character === "\\") {
++      if (isBracket && lineText[index + 1] === "]") return !0;
++      index += 1;
++      continue;
++    }
++    if (!isBracket && character === "$" && lineText[index + 1] === "$") return !0;
++  }
++  return !1;
+ }, HtmlContinuationExtension = {
+   parseBlock: [{
+     name: "TextareaBlock",
+@@ -5198,6 +5209,29 @@ var lineDepth = (line) => {
+       }
+       return closed && context.nextLine(), context.addElement(context.elt("HTMLBlock", from, context.prevLineEnd())), !0;
+     }
++  }, {
++    name: "DisplayMathBlock",
++    before: "HTMLBlock",
++    endLeaf: (_context, line) => line.indent - line.baseIndent < 4 && DISPLAY_MATH_BLOCK_INTERRUPT.test(line.text.slice(line.pos)),
++    parse(context, line) {
++      if (line.indent - line.baseIndent >= 4) return !1;
++      let opening = line.text.slice(line.pos);
++      if (!DISPLAY_MATH_BLOCK_OPEN.test(opening)) return !1;
++      let isBracket = opening.startsWith("\\[");
++      if (lineClosesDisplayMath(opening, isBracket, 2)) return !1;
++      let from = context.lineStart + line.pos, closed = !1;
++      for (; context.nextLine(); ) {
++        let depth = lineDepth(line);
++        if (depth !== void 0 && depth < context.depth) break;
++        let current = line.text.slice(line.pos);
++        if (current.trim().length === 0) break;
++        if (lineClosesDisplayMath(current, isBracket)) {
++          closed = !0;
++          break;
++        }
++      }
++      return closed && context.nextLine(), context.addElement(context.elt("Paragraph", from, context.prevLineEnd())), !0;
++    }
+   }]
+ };
+ 
+@@ -5877,18 +5911,52 @@ function collectCodeProtectedRanges(content3) {
+ }
+ function collectMathProtectedRanges(content3, codeRanges) {
+   if (!content3) return [];
+-  let ranges = [], inlineStack = [], displayStack = [], length = content3.length;
+-  codeRanges ?? (codeRanges = content3.includes("$") ? collectCodeProtectedRanges(content3) : []);
++  let ranges = [], inlineStack = [], displayStack = [], parenStart = -1, bracketStart = -1, length = content3.length;
++  codeRanges ?? (codeRanges = content3.includes("$") || content3.includes("\\(") || content3.includes("\\[") ? collectCodeProtectedRanges(content3) : []);
+   let codeIndex = 0, i = 0;
+   for (; i < length; ) {
+     let char = content3[i];
+     for (; codeIndex < codeRanges.length && codeRanges[codeIndex].to <= i; ) codeIndex++;
+     let codeRange = codeRanges[codeIndex];
+-    if (inlineStack.length === 0 && displayStack.length === 0 && codeRange && codeRange.from <= i) {
++    if (inlineStack.length === 0 && displayStack.length === 0 && parenStart === -1 && bracketStart === -1 && codeRange && codeRange.from <= i) {
+       i = codeRange.to;
+       continue;
+     }
+     if (char === "\\") {
++      let next = content3[i + 1];
++      if (parenStart !== -1) {
++        if (next === ")") {
++          if (/\S/.test(content3.slice(parenStart + 2, i))) {
++            ranges.push({ from: parenStart, to: i + 2, kind: "math-inline" });
++          }
++          parenStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (bracketStart !== -1) {
++        if (next === "]") {
++          let body = content3.slice(bracketStart + 2, i);
++          if (/\S/.test(body) && (/[\r\n]/.test(body) || content3[i + 2] !== "(")) {
++            ranges.push({ from: bracketStart, to: i + 2, kind: "math-display" });
++          }
++          bracketStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (inlineStack.length === 0 && displayStack.length === 0) {
++        if (next === "(") {
++          parenStart = i;
++          i += 2;
++          continue;
++        }
++        if (next === "[") {
++          bracketStart = i;
++          i += 2;
++          continue;
++        }
++      }
+       i += 2;
+       continue;
+     }
+@@ -5897,7 +5965,7 @@ function collectMathProtectedRanges(content3, codeRanges) {
+       inlineStack.length = 0, i += 1;
+       continue;
+     }
+-    if (char !== "$") {
++    if (parenStart !== -1 || bracketStart !== -1 || char !== "$") {
+       i++;
+       continue;
+     }
+@@ -5919,6 +5987,8 @@ function collectMathProtectedRanges(content3, codeRanges) {
+   }
+   for (let start2 of displayStack)
+     ranges.push({ from: start2, to: length, kind: "math-display" });
++  if (bracketStart !== -1)
++    ranges.push({ from: bracketStart, to: length, kind: "math-display" });
+   return ranges;
+ }
+ function collectAutolinkProtectedRanges(content3) {
+@@ -26229,6 +26299,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = (0, import_core18.prepareInlineStreamingLookahead)(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26245,7 +26316,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+@@ -26703,16 +26774,18 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+           record[key] === void 0 ? delete record[key] : this.canonicalizePreparedSnapshot(record[key]);
+       }
+   }
+-  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom) {
++  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom, activeInlineFrom) {
+     for (let snapshot of children) {
+       if (snapshot.range && snapshot.range.to <= changedFrom) continue;
+       let nested = snapshot.props?.block, childAncestors = [...ancestorTypes, snapshot.type];
+-      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom), !nested) continue;
++      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom, activeInlineFrom), !nested) continue;
+       if (nested.type === "list" || nested.type === "blockquote" || nested.type === "list-item") {
+         nested.type !== "list-item" && this.updateContainerLookaheadMeta(nested, snapshot.children ?? [], childAncestors);
+         continue;
+       }
+-      await this.enrichBlockContent(nested, options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
++      let closedNested = (nested.type === "paragraph" || nested.type === "heading") && snapshot.range !== void 0 && (activeInlineFrom === void 0 || snapshot.range.to < activeInlineFrom);
++      closedNested && (nested.isFinalized = !0);
++      await this.enrichBlockContent(nested, closedNested ? { ...options, forceFinalize: !0 } : options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
+       let updated = (0, import_core18.createBlockSnapshot)(nested), { block: _block, ...props } = updated.props ?? {};
+       snapshot.type = updated.type, snapshot.props = { ...snapshot.props ?? {}, ...props, inline: nested.payload.inline, block: nested }, snapshot.range = updated.range ?? snapshot.range, snapshot.meta = updated.meta, snapshot.children = updated.children ?? [];
+     }
+@@ -27082,7 +27155,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+         sourceMapping,
+         this.inlineParser,
+         this.mdParser,
+-        (text5) => this.parseInlineStreaming(text5, activeInlineContext).inline,
++        (text5, range2) => closure === "open" && !options?.forceFinalize && (range2 === void 0 || range2.to >= activeInlineRange.from) ? this.parseInlineStreaming(text5, activeInlineContext).inline : this.inlineParser.parse(text5),
+         leafFactory,
+         childIdFactory
+       );
+@@ -27166,7 +27239,8 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+       rawPrepared.children,
+       options,
+       [...ancestorTypes, block.type],
+-      changedFrom
++      changedFrom,
++      closure === "open" && !options?.forceFinalize ? activeInlineRange.from : void 0
+     ), previousPath.length || this.updateContainerLookaheadMeta(block, rawPrepared.children, ancestorTypes);
+     let prepared = previousPrepared ?? {
+       props: rawPrepared.props,
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 2fdaa2849e7ff7be9e88fe553249ecf2f2609dbd..6322cd321f27d80c47ccc13eb935d7a61c5f4962 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -5226,6 +5226,17 @@ function mapLezerNodeToBlockType(nodeType) {
+ var lineDepth = (line) => {
+   let depth = line.depth;
+   return typeof depth == "number" ? depth : void 0;
++}, DISPLAY_MATH_BLOCK_OPEN = /^(?:\\\[|\$\$)(?:$|\s|\\)/u, DISPLAY_MATH_BLOCK_INTERRUPT = /^(?:\\\[|\$\$)\s*$/u, lineClosesDisplayMath = (lineText, isBracket, startIndex = 0) => {
++  for (let index = startIndex; index < lineText.length; index += 1) {
++    let character = lineText[index];
++    if (character === "\\") {
++      if (isBracket && lineText[index + 1] === "]") return !0;
++      index += 1;
++      continue;
++    }
++    if (!isBracket && character === "$" && lineText[index + 1] === "$") return !0;
++  }
++  return !1;
+ }, HtmlContinuationExtension = {
+   parseBlock: [{
+     name: "TextareaBlock",
+@@ -5241,6 +5252,29 @@ var lineDepth = (line) => {
+       }
+       return closed && context.nextLine(), context.addElement(context.elt("HTMLBlock", from, context.prevLineEnd())), !0;
+     }
++  }, {
++    name: "DisplayMathBlock",
++    before: "HTMLBlock",
++    endLeaf: (_context, line) => line.indent - line.baseIndent < 4 && DISPLAY_MATH_BLOCK_INTERRUPT.test(line.text.slice(line.pos)),
++    parse(context, line) {
++      if (line.indent - line.baseIndent >= 4) return !1;
++      let opening = line.text.slice(line.pos);
++      if (!DISPLAY_MATH_BLOCK_OPEN.test(opening)) return !1;
++      let isBracket = opening.startsWith("\\[");
++      if (lineClosesDisplayMath(opening, isBracket, 2)) return !1;
++      let from = context.lineStart + line.pos, closed = !1;
++      for (; context.nextLine(); ) {
++        let depth = lineDepth(line);
++        if (depth !== void 0 && depth < context.depth) break;
++        let current = line.text.slice(line.pos);
++        if (current.trim().length === 0) break;
++        if (lineClosesDisplayMath(current, isBracket)) {
++          closed = !0;
++          break;
++        }
++      }
++      return closed && context.nextLine(), context.addElement(context.elt("Paragraph", from, context.prevLineEnd())), !0;
++    }
+   }]
+ };
+ 
+@@ -5928,18 +5962,52 @@ function collectCodeProtectedRanges(content3) {
+ }
+ function collectMathProtectedRanges(content3, codeRanges) {
+   if (!content3) return [];
+-  let ranges = [], inlineStack = [], displayStack = [], length = content3.length;
+-  codeRanges ?? (codeRanges = content3.includes("$") ? collectCodeProtectedRanges(content3) : []);
++  let ranges = [], inlineStack = [], displayStack = [], parenStart = -1, bracketStart = -1, length = content3.length;
++  codeRanges ?? (codeRanges = content3.includes("$") || content3.includes("\\(") || content3.includes("\\[") ? collectCodeProtectedRanges(content3) : []);
+   let codeIndex = 0, i = 0;
+   for (; i < length; ) {
+     let char = content3[i];
+     for (; codeIndex < codeRanges.length && codeRanges[codeIndex].to <= i; ) codeIndex++;
+     let codeRange = codeRanges[codeIndex];
+-    if (inlineStack.length === 0 && displayStack.length === 0 && codeRange && codeRange.from <= i) {
++    if (inlineStack.length === 0 && displayStack.length === 0 && parenStart === -1 && bracketStart === -1 && codeRange && codeRange.from <= i) {
+       i = codeRange.to;
+       continue;
+     }
+     if (char === "\\") {
++      let next = content3[i + 1];
++      if (parenStart !== -1) {
++        if (next === ")") {
++          if (/\S/.test(content3.slice(parenStart + 2, i))) {
++            ranges.push({ from: parenStart, to: i + 2, kind: "math-inline" });
++          }
++          parenStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (bracketStart !== -1) {
++        if (next === "]") {
++          let body = content3.slice(bracketStart + 2, i);
++          if (/\S/.test(body) && (/[\r\n]/.test(body) || content3[i + 2] !== "(")) {
++            ranges.push({ from: bracketStart, to: i + 2, kind: "math-display" });
++          }
++          bracketStart = -1;
++        }
++        i += 2;
++        continue;
++      }
++      if (inlineStack.length === 0 && displayStack.length === 0) {
++        if (next === "(") {
++          parenStart = i;
++          i += 2;
++          continue;
++        }
++        if (next === "[") {
++          bracketStart = i;
++          i += 2;
++          continue;
++        }
++      }
+       i += 2;
+       continue;
+     }
+@@ -5948,7 +6016,7 @@ function collectMathProtectedRanges(content3, codeRanges) {
+       inlineStack.length = 0, i += 1;
+       continue;
+     }
+-    if (char !== "$") {
++    if (parenStart !== -1 || bracketStart !== -1 || char !== "$") {
+       i++;
+       continue;
+     }
+@@ -5970,6 +6038,8 @@ function collectMathProtectedRanges(content3, codeRanges) {
+   }
+   for (let start2 of displayStack)
+     ranges.push({ from: start2, to: length, kind: "math-display" });
++  if (bracketStart !== -1)
++    ranges.push({ from: bracketStart, to: length, kind: "math-display" });
+   return ranges;
+ }
+ function collectAutolinkProtectedRanges(content3) {
+@@ -26316,6 +26386,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = prepareInlineStreamingLookahead(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26332,7 +26403,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+@@ -26790,16 +26861,18 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+           record[key] === void 0 ? delete record[key] : this.canonicalizePreparedSnapshot(record[key]);
+       }
+   }
+-  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom) {
++  async enrichNativeNestedSnapshots(children, options, ancestorTypes, changedFrom, activeInlineFrom) {
+     for (let snapshot of children) {
+       if (snapshot.range && snapshot.range.to <= changedFrom) continue;
+       let nested = snapshot.props?.block, childAncestors = [...ancestorTypes, snapshot.type];
+-      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom), !nested) continue;
++      if (snapshot.children && await this.enrichNativeNestedSnapshots(snapshot.children, options, childAncestors, changedFrom, activeInlineFrom), !nested) continue;
+       if (nested.type === "list" || nested.type === "blockquote" || nested.type === "list-item") {
+         nested.type !== "list-item" && this.updateContainerLookaheadMeta(nested, snapshot.children ?? [], childAncestors);
+         continue;
+       }
+-      await this.enrichBlockContent(nested, options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
++      let closedNested = (nested.type === "paragraph" || nested.type === "heading") && snapshot.range !== void 0 && (activeInlineFrom === void 0 || snapshot.range.to < activeInlineFrom);
++      closedNested && (nested.isFinalized = !0);
++      await this.enrichBlockContent(nested, closedNested ? { ...options, forceFinalize: !0 } : options, childAncestors), nested.type === "code" && this.nestedCodeOwners.get(snapshot.id)?.setPresentation(nested);
+       let updated = createBlockSnapshot2(nested), { block: _block, ...props } = updated.props ?? {};
+       snapshot.type = updated.type, snapshot.props = { ...snapshot.props ?? {}, ...props, inline: nested.payload.inline, block: nested }, snapshot.range = updated.range ?? snapshot.range, snapshot.meta = updated.meta, snapshot.children = updated.children ?? [];
+     }
+@@ -27169,7 +27242,7 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+         sourceMapping,
+         this.inlineParser,
+         this.mdParser,
+-        (text5) => this.parseInlineStreaming(text5, activeInlineContext).inline,
++        (text5, range2) => closure === "open" && !options?.forceFinalize && (range2 === void 0 || range2.to >= activeInlineRange.from) ? this.parseInlineStreaming(text5, activeInlineContext).inline : this.inlineParser.parse(text5),
+         leafFactory,
+         childIdFactory
+       );
+@@ -27253,7 +27326,8 @@ var LAZY_TOKENIZATION_SLICE_TARGET_MS = 4, DEFAULT_LAZY_TOKENIZATION_SLICE_LINES
+       rawPrepared.children,
+       options,
+       [...ancestorTypes, block.type],
+-      changedFrom
++      changedFrom,
++      closure === "open" && !options?.forceFinalize ? activeInlineRange.from : void 0
+     ), previousPath.length || this.updateContainerLookaheadMeta(block, rawPrepared.children, ancestorTypes);
+     let prepared = previousPrepared ?? {
+       props: rawPrepared.props,

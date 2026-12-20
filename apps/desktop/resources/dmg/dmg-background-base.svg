@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="864" viewBox="0 0 640 432">
+  <defs>
+    <radialGradient id="halo" cx="320" cy="470" r="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2F7DE1" stop-opacity=".55"/>
+      <stop offset=".45" stop-color="#16407F" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#05070D" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="horizon" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#7FB8FF" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#CFE6FF" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#7FB8FF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- One background for every Base stage: the app name on the volume tells them apart. -->
+  <rect width="640" height="432" fill="#05070D"/>
+  <rect width="640" height="432" fill="url(#halo)"/>
+  <path d="M-40 420Q320 300 680 420" stroke="url(#horizon)" stroke-width="1.2" fill="none"/>
+  <text x="32" y="38" fill="#EDF3FF" font-family="Helvetica" font-size="12" font-weight="700" letter-spacing="1.4">BASE</text>
+  <text x="320" y="104" fill="#EDF3FF" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag Base into Applications.</text>
+  <path d="M270 204Q320 179 370 204M358 190L370 204L351 209" stroke="#E6F0FF" stroke-width="2.2" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="367" fill="#C5D4EC" font-family="Helvetica" font-size="12" font-weight="400" text-anchor="middle">Once copied, open it from Applications.</text>
+</svg>

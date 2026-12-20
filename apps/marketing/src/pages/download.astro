@@ -1,0 +1,19 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { GITHUB_REPOSITORY_URL } from "../lib/site";
+---
+
+<Layout title="Download — Code" description="Install Leon Lufkin’s private Code downstream.">
+  <section class="downloads">
+    <h1>Install Code</h1>
+    <p>This repository is private. Sign in to GitHub with an account that has access.</p>
+    <p><a href={`${GITHUB_REPOSITORY_URL}/releases`}>Browse private releases</a> for any available artifacts. Desktop builds do not poll the private repository for updates.</p>
+    <p>If no release is available, <a href={`${GITHUB_REPOSITORY_URL}/blob/main/docs/user/install.md`}>build from source</a>. The public T3 Code installers install upstream T3 Code, not this downstream.</p>
+  </section>
+</Layout>
+
+<style>
+  .downloads { max-width: 42rem; margin: 5rem auto; padding: 1.5rem; }
+  .downloads p { margin-top: 1rem; }
+  .downloads a { text-decoration: underline; }
+</style>

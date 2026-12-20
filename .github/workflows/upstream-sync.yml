@@ -1,0 +1,37 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check upstream ancestry
+    # leonlufkin/base-public is a scrubbed snapshot repo without upstream commit ancestry.
+    if: github.repository != 'leonlufkin/base-public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      T3CODE_UPSTREAM_REPOSITORY: ${{ vars.T3CODE_UPSTREAM_REPOSITORY || 'pingdotgg/t3code' }}
+    steps:
+      - name: Checkout fork history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream main
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream_repository="$T3CODE_UPSTREAM_REPOSITORY"
+          [[ "$upstream_repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+            { echo "invalid T3CODE_UPSTREAM_REPOSITORY" >&2; exit 1; }
+          git remote add upstream "https://github.com/${upstream_repository}.git"
+          git fetch --no-tags upstream main
+
+      - name: Verify fork contains upstream
+        run: node scripts/check-upstream-sync.ts --remote upstream --ref main

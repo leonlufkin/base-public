@@ -1,0 +1,564 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.remove cannot remove an empty directory nonrecursively.
+import * as NodeFSP from "node:fs/promises";
+import * as Clock from "effect/Clock";
+import type {
+  RelayClientInstallProgressEvent,
+  RelayClientInstallProgressStage,
+} from "@t3tools/contracts";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Crypto from "effect/Crypto";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { HostProcessArchitecture, HostProcessPlatform } from "./hostProcess.ts";
+
+export const CLOUDFLARED_VERSION = "2026.10.4";
+const CLOUDFLARED_PATH_ENV_NAME = "T3CODE_CLOUDFLARED_PATH";
+
+export type RelayClientExecutableSource = "override" | "managed" | "path";
+
+export type RelayClientStatus =
+  | {
+      readonly status: "available";
+      readonly executablePath: string;
+      readonly source: RelayClientExecutableSource;
+      readonly version: string;
+    }
+  | {
+      readonly status: "missing";
+      readonly version: string;
+    }
+  | {
+      readonly status: "unsupported";
+      readonly platform: NodeJS.Platform;
+      readonly arch: string;
+      readonly version: string;
+    };
+
+export type AvailableRelayClient = Extract<RelayClientStatus, { readonly status: "available" }>;
+
+export class RelayClientInstallError extends Data.TaggedError("RelayClientInstallError")<{
+  readonly reason:
+    | "download_failed"
+    | "invalid_checksum"
+    | "install_locked"
+    | "override_missing"
+    | "unsupported_platform"
+    | "validation_failed"
+    | "write_failed";
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+class CloudflaredCommandError extends Data.TaggedError("CloudflaredCommandError")<{
+  readonly command: string;
+  readonly exitCode: number;
+}> {}
+
+export interface CloudflaredReleaseAsset {
+  readonly url: string;
+  readonly sha256: string;
+  readonly archive: "binary" | "tgz";
+}
+
+const CLOUDFLARED_RELEASE_ASSETS: Readonly<
+  Partial<Record<`${NodeJS.Platform}-${string}`, CloudflaredReleaseAsset>>
+> = {
+  "darwin-arm64": {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-darwin-arm64.tgz",
+    sha256: "68b6bc4080ac1330234db2a9002d07f98b000537a1bd531a687b660d4160fa7f",
+    archive: "tgz",
+  },
+  "darwin-x64": {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-darwin-amd64.tgz",
+    sha256: "f11fbef4207d715892331917dafd437f032cf4b7137ed64dea3008338c1c613d",
+    archive: "tgz",
+  },
+  "linux-arm64": {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-arm64",
+    sha256: "2b7203b4fb0ba28a0c1e12f8855ce2c25f76d266a8d5edafac5540b6812acff6",
+    archive: "binary",
+  },
+  "linux-x64": {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-amd64",
+    sha256: "ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42",
+    archive: "binary",
+  },
+  "win32-x64": {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-windows-amd64.exe",
+    sha256: "411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8",
+    archive: "binary",
+  },
+  // Cloudflare publishes no Windows ARM64 build; Windows 11 on ARM runs x64 under emulation.
+  "win32-arm64": {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-windows-amd64.exe",
+    sha256: "411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8",
+    archive: "binary",
+  },
+};
+
+const INSTALL_LOCK_RETRY_COUNT = 100;
+const INSTALL_LOCK_RETRY_DELAY = "100 millis";
+// Legacy locks have no owner; allow both ten-minute download stages and the install tail.
+const INSTALL_LOCK_LEGACY_STALE_MS = 30 * 60 * 1_000;
+
+const trimmedString = (name: string) =>
+  Config.String(name).pipe(
+    Config.option,
+    Config.map(
+      Option.flatMap((value) => {
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
+      }),
+    ),
+  );
+
+const CloudflaredConfig = Config.all({
+  executableOverride: trimmedString(CLOUDFLARED_PATH_ENV_NAME),
+  path: trimmedString("PATH"),
+});
+
+export interface CloudflaredRelayClientOptions {
+  readonly baseDir: string;
+  readonly releaseAsset?: CloudflaredReleaseAsset;
+}
+
+export interface RelayClientShape {
+  readonly resolve: Effect.Effect<RelayClientStatus>;
+  readonly install: Effect.Effect<AvailableRelayClient, RelayClientInstallError>;
+  readonly installWithProgress: (
+    report: (event: RelayClientInstallProgressEvent) => Effect.Effect<void>,
+  ) => Effect.Effect<AvailableRelayClient, RelayClientInstallError>;
+}
+
+export class RelayClient extends Context.Service<RelayClient, RelayClientShape>()(
+  "@t3tools/shared/relayClient",
+) {}
+
+function executableFileName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "cloudflared.exe" : "cloudflared";
+}
+
+function resolveReleaseAsset(
+  platform: NodeJS.Platform,
+  arch: string,
+): CloudflaredReleaseAsset | null {
+  return CLOUDFLARED_RELEASE_ASSETS[`${platform}-${arch}`] ?? null;
+}
+
+function isLockContention(error: PlatformError.PlatformError, platform: NodeJS.Platform): boolean {
+  const cause = error.reason.cause;
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+  return (
+    error.reason._tag === "AlreadyExists" ||
+    error.reason._tag === "BadResource" ||
+    code === "EEXIST" ||
+    code === "ENOTEMPTY" ||
+    (platform === "win32" && (code === "EPERM" || code === "EBUSY"))
+  );
+}
+
+function parseLockOwnerPid(owner: string): number | null {
+  const separator = owner.indexOf("-");
+  if (separator <= 0) return null;
+  const pid = Number(owner.slice(0, separator));
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+}
+
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ESRCH"
+    );
+  }
+}
+
+const wrapInstallFailure =
+  (
+    reason: RelayClientInstallError["reason"],
+    message: string,
+  ): (<E, R>(
+    effect: Effect.Effect<void, E, R>,
+  ) => Effect.Effect<void, RelayClientInstallError, R>) =>
+  (effect) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new RelayClientInstallError({
+            reason,
+            message,
+            cause,
+          }),
+      ),
+    );
+
+export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function* (
+  options: CloudflaredRelayClientOptions,
+): Effect.fn.Return<
+  RelayClientShape,
+  never,
+  | ChildProcessSpawner.ChildProcessSpawner
+  | Crypto.Crypto
+  | FileSystem.FileSystem
+  | HttpClient.HttpClient
+  | Path.Path
+> {
+  const crypto = yield* Crypto.Crypto;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const httpClient = yield* HttpClient.HttpClient;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const installSemaphore = yield* Semaphore.make(1);
+  const platform = yield* HostProcessPlatform;
+  const arch = yield* HostProcessArchitecture;
+  const releaseAsset = options.releaseAsset ?? resolveReleaseAsset(platform, arch);
+  const loadCloudflaredConfig = Effect.suspend(() => CloudflaredConfig).pipe(Effect.orDie);
+  const managedPath = path.join(
+    options.baseDir,
+    "tools",
+    "cloudflared",
+    CLOUDFLARED_VERSION,
+    `${platform}-${arch}`,
+    executableFileName(platform),
+  );
+
+  const isExecutableFile = Effect.fn("cloudflared.isExecutableFile")(function* (
+    executablePath: string,
+  ) {
+    const info = yield* fileSystem.stat(executablePath).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") return false;
+    return platform === "win32" || (info.value.mode & 0o111) !== 0;
+  });
+
+  const resolvePathExecutable = Effect.gen(function* () {
+    const config = yield* loadCloudflaredConfig;
+    const pathValue = Option.getOrUndefined(config.path);
+    if (!pathValue) return null;
+    const delimiter = platform === "win32" ? ";" : ":";
+    for (const directory of pathValue.split(delimiter)) {
+      const trimmed = directory.trim().replace(/^"|"$/gu, "");
+      if (trimmed.length === 0) continue;
+      const candidate = path.join(trimmed, executableFileName(platform));
+      if (yield* isExecutableFile(candidate)) return candidate;
+    }
+    return null;
+  });
+
+  const resolve: RelayClientShape["resolve"] = Effect.gen(function* () {
+    const config = yield* loadCloudflaredConfig;
+    if (Option.isSome(config.executableOverride)) {
+      return (yield* isExecutableFile(config.executableOverride.value))
+        ? {
+            status: "available",
+            executablePath: config.executableOverride.value,
+            source: "override",
+            version: CLOUDFLARED_VERSION,
+          }
+        : { status: "missing", version: CLOUDFLARED_VERSION };
+    }
+    if (yield* isExecutableFile(managedPath)) {
+      return {
+        status: "available",
+        executablePath: managedPath,
+        source: "managed",
+        version: CLOUDFLARED_VERSION,
+      };
+    }
+    const pathExecutable = yield* resolvePathExecutable;
+    if (pathExecutable) {
+      return {
+        status: "available",
+        executablePath: pathExecutable,
+        source: "path",
+        version: CLOUDFLARED_VERSION,
+      };
+    }
+    return releaseAsset
+      ? { status: "missing", version: CLOUDFLARED_VERSION }
+      : {
+          status: "unsupported",
+          platform,
+          arch,
+          version: CLOUDFLARED_VERSION,
+        };
+  });
+
+  const runCommand = Effect.fn("cloudflared.runCommand")(function* (
+    command: string,
+    args: ReadonlyArray<string>,
+  ) {
+    const child = yield* spawner.spawn(
+      ChildProcess.make(command, args, {
+        shell: false,
+        stdout: "ignore",
+        stderr: "ignore",
+      }),
+    );
+    const exitCode = Number(yield* child.exitCode);
+    if (exitCode !== 0) {
+      return yield* new CloudflaredCommandError({ command, exitCode });
+    }
+  });
+
+  const downloadAsset = Effect.fn("cloudflared.downloadAsset")(function* (
+    asset: CloudflaredReleaseAsset,
+    report: (stage: RelayClientInstallProgressStage) => Effect.Effect<void>,
+  ) {
+    yield* report("downloading");
+    const response = yield* httpClient.execute(HttpClientRequest.get(asset.url)).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.mapError(
+        (cause) =>
+          new RelayClientInstallError({
+            reason: "download_failed",
+            message: "Could not download the relay client.",
+            cause,
+          }),
+      ),
+    );
+    const bytes = new Uint8Array(
+      yield* response.arrayBuffer.pipe(
+        Effect.mapError(
+          (cause) =>
+            new RelayClientInstallError({
+              reason: "download_failed",
+              message: "Could not read the downloaded relay client binary.",
+              cause,
+            }),
+        ),
+      ),
+    );
+    yield* report("verifying");
+    const checksum = yield* crypto.digest("SHA-256", bytes).pipe(
+      Effect.mapError(
+        (cause) =>
+          new RelayClientInstallError({
+            reason: "validation_failed",
+            message: "Could not verify the downloaded relay client checksum.",
+            cause,
+          }),
+      ),
+    );
+    if (Hex.encode(checksum) !== asset.sha256) {
+      return yield* new RelayClientInstallError({
+        reason: "invalid_checksum",
+        message: "Downloaded relay client checksum did not match the pinned release.",
+      });
+    }
+    return bytes;
+  });
+
+  const removeEmptyLock = (lockPath: string) =>
+    Effect.tryPromise(() => NodeFSP.rmdir(lockPath)).pipe(Effect.ignore);
+
+  const releaseOwnedLock = Effect.fn("cloudflared.releaseOwnedLock")(function* (
+    lockPath: string,
+    owner: string,
+  ) {
+    yield* fileSystem.remove(path.join(lockPath, owner), { force: true }).pipe(Effect.ignore);
+    // A replacement contains a different owner entry, so rmdir cannot remove it.
+    yield* removeEmptyLock(lockPath);
+  });
+
+  const acquireInstallLock = Effect.fn("cloudflared.acquireInstallLock")(function* (
+    lockPath: string,
+  ) {
+    const ownerId = yield* crypto.randomUUIDv4;
+    const owner = `${process.pid}-${ownerId}`;
+    const acquired = yield* Effect.gen(function* () {
+      const candidate = yield* Effect.acquireRelease(
+        fileSystem.makeTempDirectory({
+          directory: path.dirname(lockPath),
+          prefix: ".lock-",
+        }),
+        (directory) =>
+          fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
+      );
+      yield* fileSystem.writeFileString(path.join(candidate, owner), "");
+      for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
+        const acquired = yield* fileSystem.rename(candidate, lockPath).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => isLockContention(error, platform),
+            () => Effect.succeed(false),
+          ),
+        );
+        if (acquired) return true;
+
+        const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
+        if (Option.isNone(lockInfo)) continue;
+        if (lockInfo.value.type === "Directory") {
+          const owners = yield* fileSystem
+            .readDirectory(lockPath)
+            .pipe(Effect.orElseSucceed(() => []));
+          let recovered = owners.length === 0;
+          for (const entry of owners) {
+            const pid = parseLockOwnerPid(entry);
+            if (pid !== null && !processIsAlive(pid)) {
+              yield* releaseOwnedLock(lockPath, entry);
+              recovered = true;
+            }
+          }
+          if (recovered) {
+            yield* removeEmptyLock(lockPath);
+            continue;
+          }
+        } else {
+          const now = yield* Clock.currentTimeMillis;
+          const mtime = lockInfo.value.mtime;
+          if (Option.isSome(mtime) && now - mtime.value.getTime() > INSTALL_LOCK_LEGACY_STALE_MS) {
+            // Nonrecursive removal also refuses a populated directory that replaced this file.
+            yield* fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore);
+            continue;
+          }
+        }
+        yield* Effect.sleep(INSTALL_LOCK_RETRY_DELAY);
+      }
+      return false;
+    }).pipe(Effect.scoped);
+    if (acquired) return owner;
+    return yield* new RelayClientInstallError({
+      reason: "install_locked",
+      message: "Another relay client installation is still in progress.",
+    });
+  });
+
+  const installUnlocked = Effect.fn("cloudflared.installUnlocked")(function* (
+    report: (stage: RelayClientInstallProgressStage) => Effect.Effect<void>,
+  ) {
+    yield* report("checking");
+    const existing = yield* resolve;
+    if (existing.status === "available") return existing;
+    const config = yield* loadCloudflaredConfig;
+    if (Option.isSome(config.executableOverride)) {
+      return yield* new RelayClientInstallError({
+        reason: "override_missing",
+        message: `${CLOUDFLARED_PATH_ENV_NAME} does not point to an executable file.`,
+      });
+    }
+    if (!releaseAsset) {
+      return yield* new RelayClientInstallError({
+        reason: "unsupported_platform",
+        message: `Code does not provide a managed relay client binary for ${platform}-${arch}.`,
+      });
+    }
+
+    const managedDirectory = path.dirname(managedPath);
+    const lockPath = `${managedPath}.lock`;
+    yield* fileSystem
+      .makeDirectory(managedDirectory, { recursive: true })
+      .pipe(
+        wrapInstallFailure("write_failed", "Could not create the relay client tool directory."),
+      );
+    yield* report("waiting_for_lock");
+    const owner = yield* acquireInstallLock(lockPath).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.fail(
+            new RelayClientInstallError({
+              reason: "write_failed",
+              message: "Could not acquire the relay client installation lock.",
+              cause,
+            }),
+          ),
+      }),
+    );
+    return yield* Effect.gen(function* () {
+      const afterLock = yield* resolve;
+      if (afterLock.status === "available") return afterLock;
+
+      const tempDirectory = yield* fileSystem.makeTempDirectoryScoped({
+        directory: managedDirectory,
+        prefix: ".install-",
+      });
+      const archivePath = path.join(
+        tempDirectory,
+        releaseAsset.archive === "tgz" ? "cloudflared.tgz" : executableFileName(platform),
+      );
+      const download = yield* downloadAsset(releaseAsset, report);
+      yield* report("installing");
+      yield* fileSystem
+        .writeFile(archivePath, download)
+        .pipe(wrapInstallFailure("write_failed", "Could not write the relay client download."));
+
+      const executablePath = path.join(tempDirectory, executableFileName(platform));
+      if (releaseAsset.archive === "tgz") {
+        yield* runCommand("tar", ["-xzf", archivePath, "-C", tempDirectory]).pipe(
+          wrapInstallFailure("write_failed", "Could not extract the relay client."),
+        );
+      }
+      if (platform !== "win32") {
+        yield* fileSystem
+          .chmod(executablePath, 0o755)
+          .pipe(wrapInstallFailure("write_failed", "Could not make the relay client executable."));
+      }
+      yield* report("validating");
+      yield* runCommand(executablePath, ["version"]).pipe(
+        wrapInstallFailure("validation_failed", "The downloaded relay client binary did not run."),
+      );
+
+      const stagedPath = `${managedPath}.${yield* crypto.randomUUIDv4}.tmp`;
+      yield* report("activating");
+      yield* fileSystem
+        .rename(executablePath, stagedPath)
+        .pipe(wrapInstallFailure("write_failed", "Could not stage the relay client."));
+      yield* fileSystem
+        .rename(stagedPath, managedPath)
+        .pipe(
+          wrapInstallFailure("write_failed", "Could not activate the relay client."),
+          Effect.ensuring(fileSystem.remove(stagedPath, { force: true }).pipe(Effect.ignore)),
+        );
+      return {
+        status: "available",
+        executablePath: managedPath,
+        source: "managed",
+        version: CLOUDFLARED_VERSION,
+      } satisfies AvailableRelayClient;
+    }).pipe(
+      Effect.scoped,
+      Effect.ensuring(releaseOwnedLock(lockPath, owner)),
+      Effect.catchIf(
+        (cause) => !(cause instanceof RelayClientInstallError),
+        (cause) =>
+          Effect.fail(
+            new RelayClientInstallError({
+              reason: "write_failed",
+              message: "Could not install the relay client.",
+              cause,
+            }),
+          ),
+      ),
+    );
+  });
+  const installWithProgress: RelayClientShape["installWithProgress"] = (report) =>
+    installSemaphore.withPermit(
+      installUnlocked((stage) =>
+        report({
+          type: "progress",
+          stage,
+        }),
+      ),
+    );
+  const install = installWithProgress(() => Effect.void);
+
+  return RelayClient.of({ resolve, install, installWithProgress });
+});
+
+export const layerCloudflared = (options: CloudflaredRelayClientOptions) =>
+  Layer.effect(RelayClient, makeCloudflaredRelayClient(options));

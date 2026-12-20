@@ -1,0 +1,535 @@
+import type { ExpoConfig } from "expo/config";
+
+import {
+  parseProductProfile,
+  productHasBaseSurfaces,
+  resolveProductDisplayName,
+  resolveProductIdentity,
+} from "../../packages/contracts/src/productIdentity.ts";
+import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
+import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+
+type AppVariant = "development" | "preview" | "production";
+
+const repoEnv = loadRepoEnv();
+Object.assign(process.env, repoEnv);
+
+const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+const productProfile = parseProductProfile(process.env.T3_PRODUCT_PROFILE);
+const productIdentity = resolveProductIdentity(productProfile);
+const isUpstreamProfile = productProfile === "upstream";
+const isBaseProduct = productHasBaseSurfaces(productProfile);
+const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
+const runtimeVersionPolicy =
+  process.env.MOBILE_VERSION_POLICY ??
+  (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
+
+const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
+const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
+const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
+// Universal exports already contain their own rounded-square silhouette. Using one as an adaptive
+// foreground makes Android draw an icon shape inside the launcher's mask.
+const androidAdaptiveBackground = fromRepoRoot(BRAND_ASSET_PATHS.androidAdaptiveBackgroundPng);
+const androidAdaptiveForeground = fromRepoRoot(BRAND_ASSET_PATHS.androidAdaptiveForegroundPng);
+if (
+  isIosPersonalTeamBuild &&
+  (!personalTeamBundleIdentifier ||
+    !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier))
+) {
+  throw new Error(
+    "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
+  );
+}
+
+interface AppAssets {
+  readonly appIcon: string;
+  readonly iosIcon: string;
+  readonly androidAdaptiveBackground: string | null;
+  readonly androidAdaptiveForeground: string;
+  readonly androidAdaptiveBackgroundColor: string;
+  readonly androidMonochromeIcon: string | null;
+  readonly androidNotificationIcon: string;
+  readonly androidNotificationColor: string;
+  readonly splashImage: string;
+  readonly splashBackgroundColor: string;
+}
+
+// The OS paints the splash before JS loads. Code uses the PWA launch wordmark, not the channel icon.
+const CODE_SPLASH = {
+  splashImage: "../web/public/code-launch.png",
+  splashBackgroundColor: "#171411",
+} as const;
+
+const DEVELOPMENT_ASSETS: AppAssets = {
+  appIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIosIconPng),
+  iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIconComposerProject),
+  androidAdaptiveBackground,
+  androidAdaptiveForeground,
+  androidAdaptiveBackgroundColor: "#171411",
+  androidMonochromeIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidMonochromePng),
+  androidNotificationIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidNotificationPng),
+  androidNotificationColor: "#E6B486",
+  ...CODE_SPLASH,
+};
+
+const PREVIEW_ASSETS: AppAssets = {
+  appIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIosIconPng),
+  iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIconComposerProject),
+  androidAdaptiveBackground,
+  androidAdaptiveForeground,
+  androidAdaptiveBackgroundColor: "#171411",
+  androidMonochromeIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidMonochromePng),
+  androidNotificationIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidNotificationPng),
+  androidNotificationColor: "#E6B486",
+  ...CODE_SPLASH,
+};
+
+const RELEASE_ASSETS: AppAssets = {
+  appIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng),
+  iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIconComposerProject),
+  androidAdaptiveBackground,
+  androidAdaptiveForeground,
+  androidAdaptiveBackgroundColor: "#171411",
+  androidMonochromeIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidMonochromePng),
+  androidNotificationIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidNotificationPng),
+  androidNotificationColor: "#E6B486",
+  ...CODE_SPLASH,
+};
+
+// Base has one icon for every variant; the app name tells the variants apart.
+// Its Android launcher icon is the same artwork on black, with no themed
+// silhouette, and its status-bar glyph is the shared monochrome mark.
+const BASE_ASSETS: AppAssets = {
+  appIcon: fromRepoRoot(BRAND_ASSET_PATHS.baseUniversalIconPng),
+  iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.baseUniversalIconPng),
+  androidAdaptiveBackground: null,
+  androidAdaptiveForeground: fromRepoRoot(BRAND_ASSET_PATHS.baseAndroidAdaptiveForegroundPng),
+  androidAdaptiveBackgroundColor: "#000000",
+  androidMonochromeIcon: null,
+  androidNotificationIcon: fromRepoRoot(BRAND_ASSET_PATHS.androidNotificationPng),
+  androidNotificationColor: "#3B82C4",
+  splashImage: fromRepoRoot(BRAND_ASSET_PATHS.baseUniversalIconPng),
+  splashBackgroundColor: "#000000",
+};
+
+const VARIANT_CONFIG = {
+  development: {
+    appName: resolveProductDisplayName(productProfile, "Dev"),
+    assets: isBaseProduct ? BASE_ASSETS : DEVELOPMENT_ASSETS,
+  },
+  preview: {
+    appName: resolveProductDisplayName(productProfile, "Preview"),
+    assets: isBaseProduct ? BASE_ASSETS : PREVIEW_ASSETS,
+  },
+  production: {
+    appName: resolveProductDisplayName(productProfile, "Local"),
+    assets: isBaseProduct ? BASE_ASSETS : RELEASE_ASSETS,
+  },
+} as const;
+
+function resolveAppVariant(value: string | undefined): AppVariant {
+  switch (value) {
+    case "development":
+    case "preview":
+    case "production":
+      return value;
+    default:
+      return "production";
+  }
+}
+
+const variant = VARIANT_CONFIG[APP_VARIANT];
+const variantSuffix =
+  APP_VARIANT === "production" ? "" : APP_VARIANT === "development" ? ".dev" : ".preview";
+const bundleIdentifier = `${productIdentity.bundleIdentifier}${variantSuffix}`;
+const scheme =
+  APP_VARIANT === "development"
+    ? productIdentity.developmentScheme
+    : APP_VARIANT === "preview"
+      ? `${productIdentity.productionScheme}-preview`
+      : productIdentity.productionScheme;
+const iosBundleIdentifier = isIosPersonalTeamBuild
+  ? personalTeamBundleIdentifier!
+  : bundleIdentifier;
+
+const dmSansFonts = {
+  regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
+  medium: "@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf",
+  bold: "@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf",
+} as const;
+
+const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
+  "expo-widgets",
+  {
+    bundleIdentifier: `${iosBundleIdentifier}.widgets`,
+    groupIdentifier: `group.${iosBundleIdentifier}`,
+    enablePushNotifications: true,
+    // Agent activity can update many times an hour; without the
+    // frequent-updates entitlement iOS throttles the update budget sooner.
+    frequentUpdates: true,
+    enableAndroid: true,
+    widgets: [
+      {
+        name: "SubscriptionUsage",
+        displayName: "Subscription usage",
+        description: `Subscription quotas from your connected ${productIdentity.baseName} environments.`,
+        ios: {
+          configuration: {
+            title: "Subscription usage",
+            description:
+              "Both shows Session and Weekly when available. The Lock Screen shows the tightest selected limit.",
+            parameters: {
+              codexPeriod: {
+                title: "Codex limits",
+                type: "enum",
+                default: "auto",
+                values: [
+                  { name: "Both", value: "auto" },
+                  { name: "Session", value: "session" },
+                  { name: "Weekly", value: "weekly" },
+                ],
+              },
+              claudePeriod: {
+                title: "Claude limits",
+                type: "enum",
+                default: "auto",
+                values: [
+                  { name: "Both", value: "auto" },
+                  { name: "Session", value: "session" },
+                  { name: "Weekly", value: "weekly" },
+                ],
+              },
+            },
+          },
+          supportedFamilies: [
+            "systemSmall",
+            "systemMedium",
+            "systemLarge",
+            "systemExtraLarge",
+            "accessoryRectangular",
+          ],
+        },
+        android: {
+          minWidth: 250,
+          minHeight: 180,
+          targetCellWidth: 4,
+          targetCellHeight: 3,
+          resizeMode: "both",
+          // Embeds the layout in the APK so the widget renders before the app
+          // has run once; the app replaces it with stored props on publish.
+          initialLayout: "./src/widgets/SubscriptionUsage.android.tsx",
+        },
+      },
+      {
+        name: "AgentActivity",
+        displayName: "Agent Activity",
+        description: `Shows the current state of active ${productIdentity.baseName} agents.`,
+        // Live Activity companion; there is no Android presentation for it.
+        android: null,
+        ios: { supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"] },
+      },
+    ],
+  },
+];
+
+const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
+  "expo-sharing",
+  {
+    ios: {
+      // Personal Teams cannot sign App Groups or extension targets. Keep the
+      // reduced-capability local build usable while release builds expose the
+      // real system share target.
+      enabled: !isIosPersonalTeamBuild,
+      extensionBundleIdentifier: `${iosBundleIdentifier}.sharing`,
+      appGroupId: `group.${iosBundleIdentifier}`,
+      activationRule: {
+        supportsText: true,
+        supportsWebUrlWithMaxCount: 1,
+        supportsImageWithMaxCount: 8,
+        supportsMovieWithMaxCount: 8,
+        supportsFileWithMaxCount: 8,
+      },
+    },
+    android: {
+      enabled: true,
+      singleShareMimeTypes: ["*/*"],
+      multipleShareMimeTypes: ["*/*"],
+    },
+  },
+];
+
+// These aliases match the fonts' PostScript names on iOS. Register the same
+// names on Android so React Native and the native composer use one set of
+// family names without waiting for runtime font loading.
+
+const config: ExpoConfig = {
+  name: variant.appName,
+  // Upstream keeps the Expo project it has always had; every other product owns a slug.
+  slug: isUpstreamProfile ? "t3-code" : productIdentity.productionScheme,
+  ...(repoEnv.EXPO_OWNER?.trim() ? { owner: repoEnv.EXPO_OWNER.trim() } : {}),
+  platforms: ["ios", "android"],
+  scheme,
+  version: productProfile === "base" ? "2.1.9" : "2.0.1",
+  runtimeVersion: {
+    // Development manifests resolve on every launch, so avoid fingerprint's
+    // expensive native-project calculation there. Preview and production stay
+    // fingerprinted so OTAs only reach binaries with matching native projects.
+    policy: runtimeVersionPolicy,
+  },
+  orientation: "portrait",
+  icon: variant.assets.appIcon,
+  userInterfaceStyle: "automatic",
+  updates: {
+    // This fork has no public OTA channel. Keeping updates disabled prevents
+    // an upstream Expo bundle from silently replacing Code locally.
+    enabled: false,
+  },
+  ios: {
+    buildNumber: "2",
+    icon: variant.assets.iosIcon,
+    supportsTablet: true,
+    // Multitasking-capable iPad apps cannot rotate programmatically, so the
+    // showcase capture build requires full screen (see infoPlist below).
+    requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
+    bundleIdentifier: iosBundleIdentifier,
+    // Only upstream's Clerk domain vouches for upstream's bundle identifiers.
+    ...(isUpstreamProfile && !isIosPersonalTeamBuild
+      ? { associatedDomains: ["applinks:clerk.t3.codes", "webcredentials:clerk.t3.codes"] }
+      : {}),
+    entitlements: {
+      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
+    },
+    infoPlist: {
+      NSAppTransportSecurity: {
+        NSAllowsArbitraryLoads: true,
+      },
+      NSLocalNetworkUsageDescription: `Allow ${productIdentity.baseName} to connect to ${productIdentity.baseName} servers on your local network or tailnet.`,
+      NSPhotoLibraryAddUsageDescription: `Allow ${productIdentity.baseName} to save images to your photo library.`,
+      // "Audio, AirPlay, and Picture in Picture": the browser screen's system
+      // picture in picture needs it to start and to stay up outside the app.
+      UIBackgroundModes: ["audio"],
+      ITSAppUsesNonExemptEncryption: false,
+      // The App Store screenshot harness rotates the iPad interface from
+      // inside the app (CI denies osascript the Accessibility access that
+      // Simulator menu scripting needs), and iPadOS ignores programmatic
+      // orientation requests for multitasking-capable apps — so the capture
+      // build opts out of multitasking and declares landscape support.
+      ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
+        ? {
+            "UISupportedInterfaceOrientations~ipad": [
+              "UIInterfaceOrientationPortrait",
+              "UIInterfaceOrientationPortraitUpsideDown",
+              "UIInterfaceOrientationLandscapeLeft",
+              "UIInterfaceOrientationLandscapeRight",
+            ],
+          }
+        : {}),
+    },
+  },
+  android: {
+    icon: variant.assets.appIcon,
+    package: bundleIdentifier,
+    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
+      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
+      : {}),
+    adaptiveIcon: {
+      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+      ...(variant.assets.androidAdaptiveBackground === null
+        ? {}
+        : { backgroundImage: variant.assets.androidAdaptiveBackground }),
+      foregroundImage: variant.assets.androidAdaptiveForeground,
+      ...(variant.assets.androidMonochromeIcon === null
+        ? {}
+        : { monochromeImage: variant.assets.androidMonochromeIcon }),
+    },
+    // Opts into OnBackInvokedCallback-based back dispatch (Android 13+).
+    // JS back handling survives it via react-native's Android 16 shim plus
+    // withAndroidPredictiveBackCompat on Android 13-15.
+    predictiveBackGestureEnabled: true,
+    // expo-sensors declares this for its pedometer, which the app does not use.
+    blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+  },
+  web: {
+    favicon: variant.assets.appIcon,
+  },
+  plugins: [
+    "expo-asset",
+    [
+      "expo-font",
+      {
+        ios: {
+          fonts: [dmSansFonts.regular, dmSansFonts.medium, dmSansFonts.bold],
+        },
+        android: {
+          fonts: [
+            {
+              fontFamily: "DMSans-Regular",
+              fontDefinitions: [{ path: dmSansFonts.regular, weight: 400 }],
+            },
+            {
+              fontFamily: "DMSans-Medium",
+              fontDefinitions: [{ path: dmSansFonts.medium, weight: 500 }],
+            },
+            {
+              fontFamily: "DMSans-Bold",
+              fontDefinitions: [{ path: dmSansFonts.bold, weight: 700 }],
+            },
+          ],
+        },
+      },
+    ],
+    "expo-secure-store",
+    "expo-sqlite",
+    ...(isIosPersonalTeamBuild
+      ? [sharingPlugin]
+      : ["./plugins/withShareExtensionDisplayName.cjs", sharingPlugin]),
+    [
+      "expo-notifications",
+      {
+        icon: variant.assets.androidNotificationIcon,
+        color: variant.assets.androidNotificationColor,
+        mode: APP_VARIANT === "development" ? "development" : "production",
+      },
+    ],
+    // appleSignIn must be gated here: withoutIosPersonalTeamCapabilities.cjs runs before
+    // plugins earlier in this array, so it cannot strip the entitlement Clerk would add.
+    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
+    "expo-web-browser",
+    [
+      "expo-quick-actions",
+      {
+        // Adaptive launcher-shortcut icon; referenced by resource name from
+        // the shortcut items set in src/features/shortcuts.
+        androidIcons: {
+          shortcut_icon: {
+            foregroundImage: variant.assets.androidAdaptiveForeground,
+            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+            ...(variant.assets.androidAdaptiveBackground === null
+              ? {}
+              : { backgroundImage: variant.assets.androidAdaptiveBackground }),
+          },
+        },
+      },
+    ],
+    [
+      "expo-audio",
+      {
+        microphonePermission: `Allow ${productIdentity.baseName} to use your microphone for voice input.`,
+        recordAudioAndroid: false,
+        enableBackgroundPlayback: false,
+        enableBackgroundRecording: false,
+      },
+    ],
+    [
+      "expo-camera",
+      {
+        // The Base note editor photographs pages and figures as well as pairing codes.
+        cameraPermission: isBaseProduct
+          ? `Allow ${productIdentity.baseName} to use your camera to scan pairing QR codes and add photos to your notes.`
+          : `Allow ${productIdentity.baseName} to access your camera so you can scan pairing QR codes.`,
+        microphonePermission: false,
+        barcodeScannerEnabled: true,
+        recordAudioAndroid: false,
+      },
+    ],
+    [
+      "expo-image-picker",
+      {
+        // Only the Base note editor reads the photo library; `false` keeps the
+        // purpose string out of every other product's Info.plist.
+        photosPermission: isBaseProduct
+          ? `Allow ${productIdentity.baseName} to add pictures from your photo library to your notes.`
+          : false,
+        microphonePermission: false,
+      },
+    ],
+    [
+      "expo-splash-screen",
+      {
+        image: variant.assets.splashImage,
+        resizeMode: "contain",
+        backgroundColor: variant.assets.splashBackgroundColor,
+        imageWidth: 240,
+      },
+    ],
+    [
+      "expo-build-properties",
+      {
+        android: {
+          // Keep the supported floor explicit and covered by native notification tests.
+          minSdkVersion: 24,
+          // kotlinx-io uses Kotlin 2.3's return-value checker annotation, while
+          // SDK 58 builds with Kotlin 2.2. It has no runtime behavior.
+          //
+          // WorkManager 2.9 keeps InputMerger classes but not their constructors,
+          // and R8 full mode no longer keeps a default constructor implicitly.
+          // Without it no work request can start, so the Glance session behind
+          // the widget never renders and it stays on "Loading widget". WorkManager
+          // 2.10 ships this rule itself; drop it once the resolved version gets there.
+          extraProguardRules: [
+            "-dontwarn kotlin.MustUseReturnValues",
+            "-keep class * extends androidx.work.InputMerger { <init>(); }",
+          ].join("\n"),
+        },
+        ios: {
+          deploymentTarget: "18.0",
+          // AppCheckCore 11.3+ includes Swift and needs module maps for these Objective-C dependencies.
+          extraPods: [
+            { name: "GoogleUtilities", modular_headers: true },
+            { name: "RecaptchaInterop", modular_headers: true },
+          ],
+        },
+      },
+    ],
+    "./plugins/withIosCocoaPodsUuidCache.cjs",
+    // Only the accelerometer is used (device viewer shake). Compile out the
+    // pedometer so iOS needs no motion purpose string.
+    ["expo-sensors", { motionPermission: false }],
+    // Must be listed BEFORE expo-widgets: same-type mods run last-registered-
+    // first, so registering earlier makes this plugin's mods run AFTER
+    // expo-widgets' — its dangerous mod wipes ios/ExpoWidgetsTarget/ (which
+    // would delete the asset catalog) and its xcodeproj mod creates the widget
+    // target (which must exist before the compile phase can be attached).
+    ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
+    "./plugins/withAndroidCleartextTraffic.cjs",
+    "./plugins/withAndroidGradleHeap.cjs",
+    "./plugins/withAndroidInputBackground.cjs",
+    "./plugins/withAndroidModernPopupMenu.cjs",
+    "./plugins/withAndroidModernAlertDialog.cjs",
+    "./plugins/withAndroidPredictiveBackCompat.cjs",
+    "./plugins/withAndroidTabletOrientation.cjs",
+    ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
+  ],
+  extra: {
+    ...(repoEnv.EAS_PROJECT_ID?.trim()
+      ? { eas: { projectId: repoEnv.EAS_PROJECT_ID.trim() } }
+      : {}),
+    appVariant: APP_VARIANT,
+    productProfile: productProfile,
+    iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    relay: {
+      url: repoEnv.T3CODE_RELAY_URL ?? null,
+    },
+    clerk: {
+      publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
+      jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
+    },
+    // Native Google sign-in credentials. @clerk/expo reads these from `extra`
+    // under their exact env-var names (not nested), and its config plugin reads
+    // the iOS URL scheme at prebuild to register it in Info.plist.
+    // Unset values must be omitted (not null): the public manifest serializes
+    // null to {}, which is truthy and would defeat Clerk's fallback checks.
+    EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
+    EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
+    EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
+    EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
+    observability: {
+      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
+      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
+      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
+    },
+  },
+};
+
+export default config;

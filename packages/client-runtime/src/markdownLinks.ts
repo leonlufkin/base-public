@@ -1,0 +1,604 @@
+import { mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+
+import { languageFromPath } from "./fileLanguage.ts";
+
+const SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN = /^\/[A-Za-z]:[\\/]/;
+const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
+const RELATIVE_FILE_PATH_PATTERN =
+  /^(?:[A-Za-z0-9._-]+(?: +[A-Za-z0-9._-]+)*\/)+[A-Za-z0-9._-]+(?: +[A-Za-z0-9._-]+)*(?::\d+){0,2}$/;
+const RELATIVE_FILE_NAME_PATTERN =
+  /^[A-Za-z0-9._-]+(?: +[A-Za-z0-9._-]+)*\.[A-Za-z0-9_-]+(?::\d+){0,2}$/;
+const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
+const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
+const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+))?$/;
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?$/i;
+const POSITION_ONLY_PATTERN = /^\d+(?::\d+)?$/;
+const INLINE_CODE_DISQUALIFIER_PATTERN = /[\s`]/;
+const PATH_SEPARATOR_PATTERN = /[\\/]/;
+const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+// A final dot between digits marks a version or model id (`glm-5.3`,
+// `Qwen2.5-Coder`), not an extension. `ls.1` and `libfoo.so.1` stay files.
+const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
+// Bare names in code spans become chips only with a file-type extension. Omits
+// extensions that double as member names (`console.log`, `process.env`,
+// `mutex.lock`, `schema.properties`).
+const INLINE_CODE_COMMON_FILE_EXTENSIONS: Readonly<Record<string, true | undefined>> = {
+  cfg: true,
+  conf: true,
+  csv: true,
+  ini: true,
+  jsonc: true,
+  toml: true,
+  tsv: true,
+  txt: true,
+};
+const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
+// Standard OS and dev-container roots; deliberately excludes app-route-ish
+// prefixes like /app/ or /chat/ so SPA routes never read as files.
+const POSIX_FILE_ROOT_PREFIXES = [
+  "/Users/",
+  "/home/",
+  "/tmp/",
+  "/var/",
+  "/etc/",
+  "/opt/",
+  "/mnt/",
+  "/Volumes/",
+  "/private/",
+  "/root/",
+  "/usr/",
+  "/bin/",
+  "/sbin/",
+  "/lib/",
+  "/lib64/",
+  "/srv/",
+  "/dev/",
+  "/proc/",
+  "/sys/",
+  "/run/",
+  "/boot/",
+  "/media/",
+  "/workspace/",
+  "/workspaces/",
+] as const;
+// `Name:digits` also matches `error:1`, `port:3000`, and `TODO:12`.
+const EXTENSIONLESS_FILE_NAMES = new Set([
+  "Makefile",
+  "makefile",
+  "GNUmakefile",
+  "Dockerfile",
+  "Containerfile",
+  "Justfile",
+  "justfile",
+  "Rakefile",
+  "Gemfile",
+  "Procfile",
+  "Brewfile",
+  "Caddyfile",
+  "Vagrantfile",
+  "Jenkinsfile",
+  "Podfile",
+  "Fastfile",
+  "BUILD",
+  "WORKSPACE",
+  "LICENSE",
+  "LICENCE",
+  "COPYING",
+  "NOTICE",
+  "AUTHORS",
+  "CONTRIBUTORS",
+  "CHANGELOG",
+  "README",
+  "CODEOWNERS",
+]);
+const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
+// These allowlists avoid classifying dotted directories such as `conf.d/`
+// or filenames such as `Makefile.in:12` as hosts.
+const GENERIC_HOSTNAME_TLDS = new Set([
+  "com",
+  "net",
+  "org",
+  "io",
+  "dev",
+  "app",
+  "ai",
+  "co",
+  "edu",
+  "gov",
+  "mil",
+  "info",
+  "biz",
+  "xyz",
+  "me",
+  "tv",
+  "cc",
+  "gg",
+  "chat",
+  "cloud",
+  "site",
+  "online",
+  "tech",
+  "store",
+  "link",
+]);
+// Country codes also name file extensions. A :line suffix makes `.pl`
+// and `.pt` files more likely than hostnames.
+const COUNTRY_HOSTNAME_TLDS = new Set([
+  "uk",
+  "de",
+  "fr",
+  "nl",
+  "se",
+  "no",
+  "fi",
+  "dk",
+  "pl",
+  "ch",
+  "at",
+  "be",
+  "es",
+  "it",
+  "pt",
+  "eu",
+  "us",
+  "ca",
+  "au",
+  "nz",
+  "jp",
+  "kr",
+  "cn",
+  "br",
+  "ru",
+  "mx",
+  "ie",
+  "cz",
+  "tr",
+  "sg",
+  "hk",
+]);
+
+function looksLikeHostname(segment: string, hasPosition: boolean): boolean {
+  if (segment.startsWith(".")) return false;
+  const lowered = segment.toLowerCase();
+  if (SINGLE_LABEL_HOSTNAMES.has(lowered)) return true;
+  if (NUMERIC_DOTTED_PATTERN.test(segment)) return true;
+  const labels = lowered.split(".");
+  const lastLabel = labels.at(-1);
+  if (labels.length < 2 || lastLabel === undefined) return false;
+  if (GENERIC_HOSTNAME_TLDS.has(lastLabel)) return true;
+  return !hasPosition && COUNTRY_HOSTNAME_TLDS.has(lastLabel);
+}
+
+/**
+ * Picks path-shaped inline code for the client's markdown file-link resolver.
+ * It does not resolve paths or turn plain prose and fenced code into links.
+ */
+export function inlineCodeFilePathCandidate(codeText: string): string | null {
+  const trimmed = codeText.trim();
+  if (trimmed.length === 0 || INLINE_CODE_DISQUALIFIER_PATTERN.test(trimmed)) return null;
+
+  const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
+  const hasPosition = POSITION_SUFFIX_PATTERN.test(candidate);
+  const withoutPosition = candidate.replace(POSITION_SUFFIX_PATTERN, "");
+  if (
+    withoutPosition.startsWith("/") &&
+    !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(candidate) &&
+    /^\/[^/]+\/?$/.test(withoutPosition)
+  ) {
+    return null;
+  }
+  const basename =
+    withoutPosition
+      .replace(/[/\\]+$/, "")
+      .split(/[\\/]/)
+      .at(-1) ?? "";
+  const extension = basename.slice(basename.lastIndexOf(".") + 1).toLowerCase();
+  const hasKnownExtension =
+    languageFromPath(basename) !== null ||
+    INLINE_CODE_COMMON_FILE_EXTENSIONS[extension] === true ||
+    (extension.length > 0 && mediaMimeTypeFromExtension(`.${extension}`) !== null);
+  const hasPathSeparator = PATH_SEPARATOR_PATTERN.test(candidate);
+  if (!hasPosition && !hasPathSeparator && !hasKnownExtension) return null;
+
+  const hasExplicitPathShape =
+    RELATIVE_PATH_PREFIX_PATTERN.test(candidate) ||
+    candidate.startsWith("/") ||
+    isWindowsAbsolutePath(candidate);
+  if (!hasExplicitPathShape) {
+    const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
+    if (looksLikeHostname(firstSegment, hasPosition)) return null;
+    if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
+    if (!hasPosition && !FILE_EXTENSION_PATTERN.test(basename)) return null;
+  }
+
+  return candidate;
+}
+
+export function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function normalizeMarkdownLinkDestination(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
+}
+
+export interface ForgivenMarkdownLinkDestination {
+  /** Start index in `source` of the clean destination (excluding stray angle brackets and spaces). */
+  readonly urlStart: number;
+  /** End index in `source` of the clean destination (excluding stray angle brackets and spaces). */
+  readonly urlEnd: number;
+  /** Index of the closing `)` in `source`. */
+  readonly close: number;
+  /** Index of an unmatched leading `<` right after `(`, when present. */
+  readonly unclosedAngleStart?: number;
+}
+
+const FORGIVEN_PATH_DESTINATION_START = /^(?:\/|~\/|\.{1,2}\/|[A-Za-z]:[\\/]|file:\/\/)/u;
+const FORGIVEN_WINDOWS_DRIVE_BACKSLASH_START = /^[A-Za-z]:\\/u;
+const FORGIVEN_HTTP_URL_START = /^https?:\/\//iu;
+
+/**
+ * Parses an inline link destination starting right after `](` that CommonMark
+ * itself rejects, so local file links written by agents stay clickable:
+ * - bare paths with unescaped spaces: `[name](/path/with spaces.md:7)`
+ * - unclosed angle-bracket destinations: `[name](</path/with spaces.md)` or `[name](</path/file.md)`
+ * - stray trailing `>` without a leading `<`: `[name](/path/with spaces.md>)`
+ *
+ * Balanced `<...>` destinations, ordinary bare destinations without internal
+ * spaces, and destinations carrying a quoted title return `null` so stock
+ * CommonMark handles them.
+ */
+export function parseForgivenMarkdownLinkDestination(
+  source: string,
+  start: number,
+): ForgivenMarkdownLinkDestination | null {
+  let cursor = start;
+  while (source[cursor] === " " || source[cursor] === "\t") cursor += 1;
+  const angleStart = source[cursor] === "<" ? cursor : undefined;
+  if (angleStart !== undefined) {
+    cursor += 1;
+    while (source[cursor] === " " || source[cursor] === "\t") cursor += 1;
+  }
+  const urlStart = cursor;
+  const prefix = source.slice(urlStart, urlStart + 8);
+  const isPath = FORGIVEN_PATH_DESTINATION_START.test(prefix);
+  const isHttpUrl = angleStart !== undefined && FORGIVEN_HTTP_URL_START.test(prefix);
+  if (!isPath && !isHttpUrl) return null;
+
+  const isWindowsBackslashPath = FORGIVEN_WINDOWS_DRIVE_BACKSLASH_START.test(prefix);
+  let depth = 0;
+  let sawSpace = false;
+  for (let index = urlStart; index < source.length; index += 1) {
+    const character = source[index];
+    if (character === "\\" && !isWindowsBackslashPath) {
+      index += 1;
+    } else if (character === "\n" || character === "\r" || character === "<") {
+      return null;
+    } else if (character === ">") {
+      // Balanced `<...>` destinations belong to CommonMark (including optional titles).
+      if (angleStart !== undefined) return null;
+      // Tolerate a stray trailing `>` right before `)` (e.g. `[name](/path/with spaces>)`).
+      let afterAngle = index + 1;
+      while (source[afterAngle] === " " || source[afterAngle] === "\t") afterAngle += 1;
+      if (depth === 0 && source[afterAngle] === ")") {
+        let urlEnd = index;
+        while (urlEnd > urlStart && (source[urlEnd - 1] === " " || source[urlEnd - 1] === "\t")) {
+          urlEnd -= 1;
+        }
+        return urlEnd > urlStart ? { urlStart, urlEnd, close: afterAngle } : null;
+      }
+      return null;
+    } else if (character === " " || character === "\t") {
+      if (isHttpUrl) return null;
+      // A quote after a space starts a link title, which CommonMark handles.
+      const following = source[index + 1];
+      if (following === '"' || following === "'") return null;
+      sawSpace = true;
+    } else if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      if (depth > 0) {
+        depth -= 1;
+      } else {
+        let urlEnd = index;
+        while (urlEnd > urlStart && (source[urlEnd - 1] === " " || source[urlEnd - 1] === "\t")) {
+          urlEnd -= 1;
+        }
+        if (urlEnd <= urlStart) return null;
+        const hasInternalSpace = sawSpace && /[ \t]/u.test(source.slice(urlStart, urlEnd));
+        if (angleStart === undefined && !hasInternalSpace) return null;
+        return {
+          urlStart,
+          urlEnd,
+          close: index,
+          ...(angleStart === undefined ? {} : { unclosedAngleStart: angleStart }),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Rewrites forgiven inline path destinations outside fenced and inline code into
+ * valid CommonMark `<...>` form for parsers without a custom Lezer extension.
+ */
+export function rewriteForgivenMarkdownLinkDestinations(markdown: string): string {
+  let result = "";
+  let lastFlush = 0;
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLength = 0;
+  let inlineCodeTickCount = 0;
+  let bracketDepth = 0;
+  let atLineStart = true;
+
+  for (let index = 0; index < markdown.length; index += 1) {
+    const character = markdown[index];
+
+    if (atLineStart) {
+      atLineStart = false;
+      const lineEndIndex = markdown.indexOf("\n", index);
+      const lineEnd = lineEndIndex >= 0 ? lineEndIndex : markdown.length;
+      const line = markdown.slice(index, lineEnd);
+
+      if (fenceChar !== null) {
+        const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/u.exec(line);
+        if (
+          closeMatch?.[1] !== undefined &&
+          closeMatch[1][0] === fenceChar &&
+          closeMatch[1].length >= fenceLength
+        ) {
+          fenceChar = null;
+          fenceLength = 0;
+        }
+        index = lineEnd;
+        atLineStart = lineEndIndex >= 0;
+        continue;
+      }
+
+      if (inlineCodeTickCount === 0) {
+        const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+        const marker = openMatch?.[1];
+        const info = openMatch?.[2] ?? "";
+        if (marker !== undefined && (marker[0] === "~" || !info.includes("`"))) {
+          fenceChar = marker[0] === "`" ? "`" : "~";
+          fenceLength = marker.length;
+          bracketDepth = 0;
+          index = lineEnd;
+          atLineStart = lineEndIndex >= 0;
+          continue;
+        }
+        if (/^[ \t]*\r?$/u.test(line)) {
+          bracketDepth = 0;
+          index = lineEnd;
+          atLineStart = lineEndIndex >= 0;
+          continue;
+        }
+      }
+    }
+
+    if (character === "\n") {
+      atLineStart = true;
+      continue;
+    }
+
+    if (character === "`") {
+      let runEnd = index + 1;
+      while (markdown[runEnd] === "`") runEnd += 1;
+      const tickCount = runEnd - index;
+      if (inlineCodeTickCount === 0) {
+        inlineCodeTickCount = tickCount;
+      } else if (tickCount === inlineCodeTickCount) {
+        inlineCodeTickCount = 0;
+      }
+      index = runEnd - 1;
+      continue;
+    }
+
+    if (inlineCodeTickCount > 0) continue;
+
+    if (character === "\\") {
+      index += 1;
+      continue;
+    }
+
+    if (character === "[") {
+      bracketDepth += 1;
+      continue;
+    }
+
+    if (character === "]") {
+      if (bracketDepth > 0) {
+        bracketDepth -= 1;
+        if (markdown[index + 1] === "(") {
+          const forgiven = parseForgivenMarkdownLinkDestination(markdown, index + 2);
+          if (forgiven !== null) {
+            result += markdown.slice(lastFlush, index + 2);
+            result += `<${markdown.slice(forgiven.urlStart, forgiven.urlEnd)}>`;
+            result += ")";
+            lastFlush = forgiven.close + 1;
+            index = forgiven.close;
+          }
+        }
+      }
+    }
+  }
+
+  return lastFlush === 0 ? markdown : result + markdown.slice(lastFlush);
+}
+
+/** Browser URL parsers write `C:/foo` as `/C:/foo` for file URLs. */
+export function stripSlashPrefixedWindowsDrive(path: string): string {
+  return SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path) ? path.slice(1) : path;
+}
+
+export function splitMarkdownLinkSearchAndHash(value: string): {
+  readonly path: string;
+  readonly hash: string;
+} {
+  const hashIndex = value.indexOf("#");
+  const pathWithSearch = hashIndex >= 0 ? value.slice(0, hashIndex) : value;
+  const hash = hashIndex >= 0 ? value.slice(hashIndex) : "";
+  const queryIndex = pathWithSearch.indexOf("?");
+  return {
+    path: queryIndex >= 0 ? pathWithSearch.slice(0, queryIndex) : pathWithSearch,
+    hash,
+  };
+}
+
+/**
+ * Turns a `file:` URL into a host path, still percent-encoded so callers that
+ * decode every destination in one place do not decode file URLs twice. A
+ * non-localhost authority becomes a UNC share.
+ */
+export function parseFileUrlHref(
+  href: string,
+): { readonly path: string; readonly hash: string } | null {
+  try {
+    const parsed = new URL(href);
+    if (parsed.protocol.toLowerCase() !== "file:") return null;
+
+    const uncHostname = parsed.hostname.toLowerCase() === "localhost" ? "" : parsed.hostname;
+    const path = uncHostname
+      ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
+      : parsed.pathname;
+    if (path.length === 0) return null;
+    return { path: stripSlashPrefixedWindowsDrive(path), hash: parsed.hash };
+  } catch {
+    return null;
+  }
+}
+
+export interface FilePathPosition {
+  readonly path: string;
+  readonly line?: number;
+  readonly column?: number;
+}
+
+export function splitFilePathPosition(path: string, hash = ""): FilePathPosition {
+  const suffixMatch = path.match(POSITION_SUFFIX_CAPTURE_PATTERN);
+  const match = suffixMatch ?? hash.match(POSITION_HASH_PATTERN);
+  if (!match?.[1]) return { path };
+
+  const line = Number.parseInt(match[1], 10);
+  const column = match[2] === undefined ? undefined : Number.parseInt(match[2], 10);
+  return {
+    path: suffixMatch ? path.slice(0, -suffixMatch[0].length) : path,
+    ...(line > 0 ? { line } : {}),
+    ...(column !== undefined && column > 0 ? { column } : {}),
+  };
+}
+
+export function formatFilePathPosition(position: FilePathPosition): string {
+  if (!position.line) return position.path;
+  return `${position.path}:${position.line}${position.column ? `:${position.column}` : ""}`;
+}
+
+/** Keeps filename and destination-path labels compact without discarding prose. */
+export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
+  const destination = parseMarkdownFileLink(href);
+  if (!destination) return false;
+  const normalize = (path: string) =>
+    path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const labelPosition = splitFilePathPosition(label.trim());
+  if (
+    (labelPosition.line !== undefined && labelPosition.line !== destination.line) ||
+    (labelPosition.column !== undefined && labelPosition.column !== destination.column)
+  ) {
+    return false;
+  }
+  let labelPath = normalize(labelPosition.path);
+  let destinationPath = normalize(destination.path);
+  if (labelPath.length === 0) return true;
+  if (isWindowsAbsolutePath(destination.path)) {
+    labelPath = labelPath.toLowerCase();
+    destinationPath = destinationPath.toLowerCase();
+  }
+  return destinationPath === labelPath || destinationPath.endsWith(`/${labelPath}`);
+}
+
+export function isRelativeFilePath(path: string): boolean {
+  return (
+    RELATIVE_PATH_PREFIX_PATTERN.test(path) ||
+    (!path.startsWith("/") && !isWindowsAbsolutePath(path))
+  );
+}
+
+function looksLikePosixFilesystemPath(path: string): boolean {
+  if (!path.startsWith("/")) return false;
+  if (POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
+  if (POSITION_SUFFIX_PATTERN.test(path)) return true;
+  const basename = path.slice(path.lastIndexOf("/") + 1);
+  return EXTENSIONLESS_FILE_NAMES.has(basename) || FILE_EXTENSION_PATTERN.test(basename);
+}
+
+/**
+ * Decides whether a decoded link destination is a file path rather than a route
+ * or prose. Only a `:line` suffix the author wrote counts as evidence; a `#L`
+ * anchor never turns `/chat/settings` into a file.
+ */
+function looksLikeFilePath(path: string, authoredPath: string): boolean {
+  if (isWindowsAbsolutePath(path) || RELATIVE_PATH_PREFIX_PATTERN.test(path)) return true;
+  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath);
+  if (EXTENSIONLESS_FILE_NAMES.has(path)) return true;
+  return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
+}
+
+function hasExternalScheme(path: string): boolean {
+  if (isWindowsAbsolutePath(path)) return false;
+  const match = path.match(EXTERNAL_SCHEME_PATTERN);
+  if (!match) return false;
+  const rest = match[2] ?? "";
+  if (rest.startsWith("//")) return true;
+  return !POSITION_ONLY_PATTERN.test(rest);
+}
+
+export function parseMarkdownFileLink(href: string): FilePathPosition | null {
+  const normalized = normalizeMarkdownLinkDestination(href);
+  if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
+    return null;
+  }
+
+  const source =
+    (normalized.toLowerCase().startsWith("file:") ? parseFileUrlHref(normalized) : null) ??
+    splitMarkdownLinkSearchAndHash(normalized);
+  // A percent-encoded drive colon (`/c%3A/`) only becomes strippable once decoded.
+  const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(source.path.trim()));
+  const hash = safeDecodeURIComponent(source.hash.trim());
+  if (path.length === 0 || hasExternalScheme(path)) return null;
+
+  const position = splitFilePathPosition(path, hash);
+  return looksLikeFilePath(position.path, path) ? position : null;
+}
+
+export function fileBasename(path: string): string {
+  // A trailing separator is a valid way to write a directory. Trim it before
+  // taking the final segment so the label is never empty.
+  const trimmed = path.replace(/[/\\]+$/, "");
+  if (trimmed.length === 0) return path;
+  const separatorIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return separatorIndex >= 0 ? trimmed.slice(separatorIndex + 1) : trimmed;
+}
+
+export function workspaceRelativeFilePath(
+  path: string,
+  workspaceRoot: string | null | undefined,
+): string | null {
+  if (!workspaceRoot) return null;
+  const normalizedPath = stripSlashPrefixedWindowsDrive(path.replaceAll("\\", "/"));
+  const normalizedRoot = stripSlashPrefixedWindowsDrive(
+    workspaceRoot.replaceAll("\\", "/"),
+  ).replace(/\/+$/, "");
+  const caseInsensitive = isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot));
+  const pathForCompare = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
+  const rootForCompare = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
+  if (pathForCompare.replace(/\/+$/, "") === rootForCompare) return ".";
+  if (!pathForCompare.startsWith(`${rootForCompare}/`)) return null;
+  return normalizedPath.slice(normalizedRoot.length + 1);
+}

@@ -1,0 +1,64 @@
+import { assert, it } from "@effect/vitest";
+
+import {
+  buildTriageContext,
+  buildTriageLaunchPrompt,
+  buildTriageSeedPrompt,
+  TRIAGE_PLAYBOOK,
+} from "./triagePrompt.ts";
+
+it("seed prompt names the context file and embeds the playbook", () => {
+  const prompt = buildTriageSeedPrompt("/tmp/triage-run/context.md");
+  assert.include(prompt, "/tmp/triage-run/context.md");
+  assert.include(prompt, TRIAGE_PLAYBOOK);
+});
+
+it("launch prompt stays a single argv-safe line naming the prompt file", () => {
+  // The launch argument goes through cmd.exe on Windows (.cmd shims), which
+  // cannot carry newlines; the playbook itself must stay on disk.
+  const launch = buildTriageLaunchPrompt(String.raw`C:\Users\a b\.t3\userdata\triage\x\prompt.md`);
+  assert.notInclude(launch, "\n");
+  assert.include(launch, String.raw`C:\Users\a b\.t3\userdata\triage\x\prompt.md`);
+  assert.isBelow(launch.length, 1_000);
+});
+
+it("context file carries every path the playbook depends on", () => {
+  const context = buildTriageContext({
+    generatedAt: "2026-08-13T00:00:00.000Z",
+    version: "0.0.33",
+    releaseTag: "base-v0.0.33",
+    os: "linux x64 (7.0.0)",
+    nodeVersion: "v24.0.0",
+    launchedAs: "t3-base triage",
+    server: "running (pid 42, http://127.0.0.1:4501)",
+    paths: {
+      stateDir: "/home/u/.t3/userdata",
+      dbPath: "/home/u/.t3/userdata/state.sqlite",
+      settingsPath: "/home/u/.t3/userdata/settings.json",
+      logsDir: "/home/u/.t3/userdata/logs",
+      serviceLogPath: "/home/u/.t3/userdata/logs/boot-service.log",
+      desktopBackendLogGlob: "/home/u/.t3/userdata/logs/server-child*.log*",
+      serverTracePath: "/home/u/.t3/userdata/logs/server.trace.ndjson",
+      providerEventLogPath: "/home/u/.t3/userdata/logs/provider/events.log",
+      terminalLogsDir: "/home/u/.t3/userdata/logs/terminals",
+      providerStatusCacheDir: "/home/u/.t3/caches",
+      secretsDir: "/home/u/.t3/userdata/secrets",
+      sourceCacheDir: "/home/u/.t3/source",
+    },
+  });
+  assert.include(context, "/home/u/.t3/userdata/state.sqlite");
+  assert.include(context, "/home/u/.t3/userdata/logs/server.trace.ndjson");
+  assert.include(context, "/home/u/.t3/userdata/logs/boot-service.log");
+  assert.include(context, "/home/u/.t3/userdata/logs/server-child*.log*");
+  assert.include(context, "/home/u/.t3/userdata/logs/provider/events.log");
+  assert.include(context, "/home/u/.t3/userdata/secrets");
+  assert.include(context, "/home/u/.t3/source");
+  assert.include(context, "t3-base triage");
+  assert.include(context, "base-v0.0.33");
+  assert.match(
+    context,
+    /^- Public source mirror .*: https:\/\/github\.com\/leonlufkin\/base-public$/mu,
+  );
+  assert.match(context, /^- Private support .*: https:\/\/github\.com\/leonlufkin\/base$/mu);
+  assert.include(context, "0.0.33");
+});

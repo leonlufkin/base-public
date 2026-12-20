@@ -1,0 +1,16 @@
+import { createFileRoute, redirect } from "@tanstack/react-router";
+
+import { IS_BASE_PRODUCT } from "../baseProduct";
+import { LibraryPage } from "../components/base/LibraryPage";
+
+export const Route = createFileRoute("/library")({
+  beforeLoad: ({ context }) => {
+    if (!IS_BASE_PRODUCT) throw redirect({ to: "/", replace: true });
+    if (
+      context.authGateState.status !== "authenticated" &&
+      context.authGateState.status !== "hosted-static"
+    )
+      throw redirect({ to: "/pair", replace: true });
+  },
+  component: LibraryPage,
+});

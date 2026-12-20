@@ -1,0 +1,113 @@
+import {
+  resolveProductIdentity,
+  type ProductProfile,
+} from "@t3tools/contracts";
+import { resolveDesktopProductProfile } from "./DesktopConfig.ts";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import {
+  DEFAULT_LINUX_PASSWORD_STORE,
+  normalizeLinuxPasswordStorePreference,
+  resolveLinuxPasswordStoreSwitch,
+  type LinuxPasswordStoreSwitch,
+  type LinuxPasswordStorePreference,
+} from "../linuxSecretStorage.ts";
+import {
+  resolveDesktopBaseDir,
+  resolveDesktopStateDir,
+  type JoinPath,
+} from "./DesktopStatePaths.ts";
+
+interface EarlyDesktopSettingsInput {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDirectory: string;
+  readonly joinPath: JoinPath;
+  readonly readFileString: (path: string) => string;
+}
+
+type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
+
+export interface EarlyLinuxElectronOptions {
+  readonly profile: ProductProfile;
+  readonly isDevelopment: boolean;
+  readonly linuxWmClass: string;
+  readonly linuxDesktopEntryName: string;
+  readonly passwordStore: LinuxPasswordStoreSwitch | null;
+}
+
+// Reverse-DNS names double as the Linux app id (window capture portals match on it).
+export const resolveLinuxDesktopEntryName = (
+  isDevelopment: boolean,
+  profile?: ProductProfile,
+): string => {
+  const entryName = resolveProductIdentity(profile).linuxDesktopEntryName;
+  return isDevelopment ? entryName.replace(/\.desktop$/u, ".Development.desktop") : entryName;
+};
+
+const trimNonEmpty = (value: string | undefined): string | null => {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : null;
+};
+
+const EarlyDesktopSettingsJson = fromLenientJson(
+  Schema.Struct({
+    linuxPasswordStore: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+const decodeEarlyDesktopSettingsJson = Schema.decodeSync(EarlyDesktopSettingsJson);
+
+const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
+  trimNonEmpty(env.VITE_DEV_SERVER_URL) !== null;
+
+function resolveEarlyDesktopSettingsPath(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDirectory: string;
+  readonly joinPath: JoinPath;
+}): string {
+  const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+  const identity = resolveProductIdentity(resolveDesktopProductProfile(input.env.T3_PRODUCT_PROFILE));
+  const baseDir = resolveDesktopBaseDir({
+    identity,
+    homeDirectory: input.homeDirectory,
+    joinPath: input.joinPath,
+    t3Home,
+  });
+  const stateDir = resolveDesktopStateDir({
+    baseDir,
+    isDevelopment: isDevelopmentEnvironment(input.env),
+    joinPath: input.joinPath,
+    t3Home,
+  });
+  return input.joinPath(stateDir, "desktop-settings.json");
+}
+
+export function resolveEarlyLinuxPasswordStorePreference(
+  input: EarlyDesktopSettingsInput,
+): LinuxPasswordStorePreference {
+  const settingsPath = resolveEarlyDesktopSettingsPath(input);
+  try {
+    const parsed = decodeEarlyDesktopSettingsJson(input.readFileString(settingsPath));
+    return normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore);
+  } catch {
+    return DEFAULT_LINUX_PASSWORD_STORE;
+  }
+}
+export function resolveEarlyLinuxElectronOptions(
+  input: EarlyLinuxElectronOptionsInput,
+): EarlyLinuxElectronOptions {
+  const preference = resolveEarlyLinuxPasswordStorePreference(input);
+  const identity = resolveProductIdentity(resolveDesktopProductProfile(input.env.T3_PRODUCT_PROFILE));
+  const isDevelopment = isDevelopmentEnvironment(input.env);
+  return {
+    profile: identity.profile,
+    isDevelopment,
+    linuxWmClass: isDevelopment ? `${identity.linuxWmClass}-dev` : identity.linuxWmClass,
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, identity.profile),
+    passwordStore: resolveLinuxPasswordStoreSwitch({
+      preference,
+      env: input.env,
+    }),
+  };
+}
